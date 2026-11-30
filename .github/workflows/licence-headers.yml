@@ -1,0 +1,38 @@
+# Copyright Advanced Micro Devices, Inc.
+#
+# SPDX-License-Identifier: MIT
+
+name: licence-headers
+
+# Every file opens with the licence header, or is excluded by type, by path or
+# as generated. tools/check_spdx_headers.py decides, and runs the same way
+# locally; tests/test_spdx_headers.py has a failing fixture for each way a
+# header can be wrong.
+#
+# rocm-cli runs hawkeye for this. Here a standard-library script gives the same
+# literal check with no binary to download and pin, and runs on the Windows leg
+# of the unit suite.
+#
+# Not a required check: that is a repository setting, decided separately. No
+# secrets and a read-only token, so a pull request from a fork runs it too.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  licence-headers:
+    name: Licence headers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Every file opens with the licence header
+        run: python3 tools/check_spdx_headers.py
