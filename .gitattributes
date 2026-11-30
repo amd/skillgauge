@@ -1,0 +1,8 @@
+# Copyright Advanced Micro Devices, Inc.
+#
+# SPDX-License-Identifier: MIT
+
+# Generated files. tools/check_spdx_headers.py skips these: each is rewritten
+# by its generator, which is where its content is decided.
+THIRD_PARTY_NOTICES.txt linguist-generated
+tools/notices/requirements.txt linguist-generated
