@@ -66,17 +66,33 @@ The repo has no pre-commit hooks. The checks below are the ones CI runs.
 
 ## Checks
 
-[.github/workflows/selftest.yml](.github/workflows/selftest.yml) runs on every
-pull request and every push to `main`. It needs no API key, so it runs the same
-way on a pull request from a fork. Run the first three locally before you open a
-pull request:
+Four workflows check a pull request. None needs an API key or a secret, so each
+runs the same way on a pull request from a fork. None of them is a required
+status check: branch protection on `main` requires none, so a red check does
+not block the merge button, and reviewers read it as not ready.
 
-| CI job | Run it locally with |
-| --- | --- |
-| Unused imports and locals | `ruff check --select F401,F841 skillgauge tests tools` |
-| Unit tests | `python -m unittest discover -s tests -t .` |
-| Action against a throwaway repo (its step that checks this repo's own references) | `python -m skillgauge structural --docs '*.md,docs/**/*.md'` |
-| Sandbox machinery | `python tools/sandbox_smoketest.py <fixture> --skill <name> --expect-sandbox docker`, against a fixture repo the workflow builds inline |
+- [selftest.yml](.github/workflows/selftest.yml), on every pull request and
+  every push to `main`.
+- [licence-headers.yml](.github/workflows/licence-headers.yml), on every pull
+  request and every push to `main`.
+- [commit-signoff.yml](.github/workflows/commit-signoff.yml), on every pull
+  request.
+- [third-party-notices.yml](.github/workflows/third-party-notices.yml), on a
+  pull request or push to `main` that changes `pyproject.toml`,
+  `THIRD_PARTY_NOTICES.txt`, `tools/notices/`, `tools/third_party_notices.py`
+  or that workflow.
+
+Run the first five locally before you open a pull request:
+
+| Workflow | CI job | Run it locally with |
+| --- | --- | --- |
+| selftest | Unused imports and locals | `ruff check --select F401,F841 skillgauge tests tools` |
+| selftest | Unit tests | `python -m unittest discover -s tests -t .` |
+| selftest | Action against a throwaway repo (its step that checks this repo's own references) | `python -m skillgauge structural --docs '*.md,docs/**/*.md'` |
+| licence-headers | Licence headers (hawkeye) | `.hawkeye-bin/hawkeye check --fail-on-unknown`, after installing hawkeye as below |
+| commit-signoff | Commits signed off and signed | `python tools/verify_commits.py --base origin/main` |
+| selftest | Sandbox machinery | `python tools/sandbox_smoketest.py <fixture> --skill <name> --expect-sandbox docker`, against a fixture repo the workflow builds inline |
+| third-party-notices | Third-party notices current | the commands under [Dependencies](#dependencies) |
 
 The unit suite runs on Ubuntu and Windows with Python 3.10 and 3.12. It grades
 no skills of its own and calls no model. Some tests do read this tree, such as
@@ -97,6 +113,29 @@ link rather than a bare path, and the check will tell you when it moves.
 or run it as `uvx ruff`). The job selects only those two rules on purpose;
 there is no house formatter to run.
 
+The licence-header check is [hawkeye](https://github.com/fast/hawkeye),
+configured by [licenserc.toml](licenserc.toml). It checks every file it
+discovers, honouring `.gitignore`, against the header in `licenserc.toml`,
+rendered in each file's comment style and followed by one blank line.
+`LICENSE`, JSON, JSON Lines and PNG files, `THIRD_PARTY_NOTICES.txt` and
+`tools/notices/requirements.txt` are excluded there, each with its reason. A
+file of a type hawkeye has no rule for fails (`--fail-on-unknown`) until
+`licenserc.toml` gives it a rule or an exclude. The workflow pins hawkeye
+v7.0.0 by version and SHA-256; on Linux x86-64 install the same build into
+`.hawkeye-bin/`, which `.gitignore` lists, with:
+
+```bash
+tarball=hawkeye-x86_64-unknown-linux-gnu.tar.xz
+curl --proto '=https' --tlsv1.2 -LsSf "https://github.com/fast/hawkeye/releases/download/v7.0.0/$tarball" -o "$tarball"
+echo "2617b43ec6f871511f7b381e3d34544d6aa47c2468541ca67102d69ff7d0f541  $tarball" | sha256sum -c -
+mkdir -p .hawkeye-bin && tar -xJf "$tarball" -C .hawkeye-bin --strip-components=1 && rm -f "$tarball"
+```
+
+`--base origin/main` is the branch your work starts from; on a fork, name the
+remote that points at this repository. Locally the sign-off check can only see
+that a commit carries a signature, not that GitHub shows it as Verified,
+because that needs the commit on GitHub.
+
 ## Making changes
 
 1. Fork the repository, or branch from `main` if you have write access.
@@ -106,7 +145,10 @@ there is no house formatter to run.
    schema, update [README.md](README.md) and the matching page under
    [docs/](docs/) in the same pull request.
 4. Give new files the same SPDX license header their neighbours carry.
-5. Open the pull request against `main` and fill in the template.
+5. If you change the `dependencies` list in `pyproject.toml`, update the
+   notices in the same pull request, as [Dependencies](#dependencies)
+   describes.
+6. Open the pull request against `main` and fill in the template.
 
 ### Commits
 
@@ -115,13 +157,22 @@ user, the way the history does: "Let a repo set the dataset bar its skills are
 held to", not `feat: dataset bar`. Explain why in the body.
 
 Sign your commits (SSH or GPG): branch protection on `main` accepts signed
-commits only. Add a Developer Certificate of Origin sign-off with
-`git commit -s`. The commit-signoff check, which is not a required one, fails a
-pull-request commit other than a merge whose `Signed-off-by` trailer is missing
-or does not carry its author's or committer's email, and any commit GitHub does
-not show as Verified. `python tools/verify_commits.py --base origin/main` runs
-it on your branch, except that locally it can only see that a commit carries a
-signature, not that GitHub shows it as Verified.
+commits only. Sign each commit off for the
+[Developer Certificate of Origin](https://developercertificate.org) with
+`git commit -s`.
+
+The commit-signoff workflow runs
+[tools/verify_commits.py](tools/verify_commits.py) over the commits between
+`main` and your pull request's head. It fails a commit, other than a merge,
+whose `Signed-off-by` trailer is missing, or carries no email address, or
+carries one that is neither the commit's author's nor its committer's. It reads
+the trailer block at the end of the message, as `git commit -s` writes it, and
+compares emails ignoring case. It also fails any commit GitHub does not show as
+Verified. Each failing commit gets an error annotation whose title starts with
+`FAILED`, and the job summary opens with `FAILED`, lists every commit and gives
+the commands that fix it. If GitHub could not be asked about a commit, the job
+fails without a verdict on it: its annotation and the summary say `UNDECIDED,
+re-run the job`.
 
 ### Review and merge
 
@@ -131,8 +182,32 @@ leave squash as the way a pull request lands: a merge commit breaks the linear
 history, and GitHub cannot sign the commits a rebase merge rewrites.
 Reviewers are requested automatically from [CODEOWNERS](.github/CODEOWNERS).
 
-Keep the `selftest` checks green. A red check reads as not ready, even when it
+Keep these checks green. A red check reads as not ready, even when it
 is unrelated to your change; say so in the pull request if you believe it is.
+
+## Dependencies
+
+[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) records the licences of
+what a default install on Python 3.12 brings in. It is generated from
+[tools/notices/requirements.txt](tools/notices/requirements.txt), a hashed lock
+of `pyproject.toml`. When you change the `dependencies` list, recompile the
+lock with the command written at its top, and regenerate the notices from a
+fresh environment holding exactly the lock. On Linux x86-64, with
+[uv](https://github.com/astral-sh/uv) 0.13.6, the version the workflow pins,
+and Python 3.12:
+
+```bash
+uv pip compile pyproject.toml --python-version 3.12 --python-platform x86_64-manylinux_2_28 --generate-hashes -o tools/notices/requirements.txt
+python3.12 -m venv --clear .notices-venv
+.notices-venv/bin/python -m pip install --require-hashes --no-deps -r tools/notices/requirements.txt
+.notices-venv/bin/python tools/third_party_notices.py
+.notices-venv/bin/python tools/third_party_notices.py --check
+```
+
+The third-party-notices workflow fails when the lock no longer follows from
+`pyproject.toml`, or the notices from the lock. `--clear` matters: the tool
+refuses an environment whose packages or versions differ from the lock, which
+is what an environment kept from an older lock is.
 
 ## Releases and the public interface
 
