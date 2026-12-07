@@ -2583,6 +2583,272 @@ class TestExternalReferences(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
 
 
+class TestAThrottledHostIsNotLinkRot(unittest.TestCase):
+    """A 503 from a host that answered elsewhere is load shedding, not rot.
+
+    This is the reasoning already written above `ACCEPTED_STATUS` for 429:
+    a host rate-limiting us says nothing about the reference. github.com
+    signals the same thing with 503, which sat in `_RETRYABLE_STATUS` and
+    failed the run -- including, in one real run, on the link to this
+    catalogue's own LICENSE.
+    """
+
+    def setUp(self) -> None:
+        self.repo = Repo(self)
+        self.folder = self.repo.skill("demo", dataset=tier0_dataset("demo"))
+        self.repo.activate()
+
+    def markdown(self, text: str) -> list:
+        (self.folder / "SKILL.md").write_text(text, encoding="utf-8")
+        return references.collect()
+
+    def probe(self, answers: dict) -> callable:
+        return lambda url: answers.get(url, "")
+
+    def test_a_transient_status_is_excused_when_the_host_answered_elsewhere(self) -> None:
+        found = self.markdown(
+            "[a](https://example.com/one) [b](https://example.com/two)\n"
+        )
+        errors, throttled = references.external_report(
+            found,
+            probe=self.probe({"https://example.com/one": "HTTP 503"}),
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(len(throttled), 1, throttled)
+        self.assertIn("https://example.com/one", throttled[0])
+        self.assertIn("HTTP 503", throttled[0])
+
+    def test_a_host_that_never_answered_is_still_reported(self) -> None:
+        # The case the rule must not swallow: every URL on the host failing is
+        # a host that is down, and that is worth failing a run over.
+        found = self.markdown(
+            "[a](https://example.com/one) [b](https://example.com/two)\n"
+        )
+        errors, throttled = references.external_report(
+            found, probe=lambda url: "HTTP 503"
+        )
+        self.assertEqual(throttled, [])
+        self.assertEqual(len(errors), 2, errors)
+
+    def test_a_lone_url_on_a_host_is_never_excused(self) -> None:
+        # Nothing else on the host answered, so there is no evidence the host
+        # is up, and excusing it would be excusing every 503 everywhere.
+        found = self.markdown("[only](https://example.com/one)\n")
+        errors, throttled = references.external_report(
+            found, probe=lambda url: "HTTP 503"
+        )
+        self.assertEqual(throttled, [])
+        self.assertEqual(len(errors), 1, errors)
+
+    def test_a_404_is_never_excused(self) -> None:
+        # A 4xx is an answer. The host told us the reference is gone, and a
+        # working sibling URL does not soften that.
+        found = self.markdown(
+            "[a](https://example.com/one) [b](https://example.com/two)\n"
+        )
+        errors, throttled = references.external_report(
+            found,
+            probe=self.probe({"https://example.com/one": "HTTP 404"}),
+        )
+        self.assertEqual(throttled, [])
+        self.assertEqual(len(errors), 1, errors)
+
+    def test_each_host_is_judged_on_its_own_answers(self) -> None:
+        # A working example.com must not excuse a 503 from a host that has
+        # said nothing at all.
+        found = self.markdown(
+            "[a](https://example.com/one) [b](https://example.com/two)\n"
+            "[c](https://other.example.org/x)\n"
+        )
+        errors, throttled = references.external_report(
+            found,
+            probe=self.probe({
+                "https://example.com/one": "HTTP 503",
+                "https://other.example.org/x": "HTTP 503",
+            }),
+        )
+        self.assertEqual(len(throttled), 1, throttled)
+        self.assertIn("https://example.com/one", throttled[0])
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("https://other.example.org/x", errors[0])
+
+    def test_a_transport_failure_is_not_excused(self) -> None:
+        # Deliberate: it carries no status, and reads as consistently with a
+        # URL that hangs as with a host under load.
+        found = self.markdown(
+            "[a](https://example.com/one) [b](https://example.com/two)\n"
+        )
+        errors, throttled = references.external_report(
+            found,
+            probe=self.probe({"https://example.com/one": "timed out"}),
+        )
+        self.assertEqual(throttled, [])
+        self.assertEqual(len(errors), 1, errors)
+
+    def test_external_errors_still_returns_the_failures_alone(self) -> None:
+        # The old shape, kept for callers that do not report throttling.
+        found = self.markdown(
+            "[a](https://example.com/one) [b](https://example.com/two)\n"
+        )
+        errors = references.external_errors(
+            found,
+            probe=self.probe({"https://example.com/one": "HTTP 503"}),
+        )
+        self.assertEqual(errors, [])
+
+    def test_a_gateway_status_is_excused_the_same_way(self) -> None:
+        # 502 and 504 are the same thing said by a different edge: the thing
+        # behind it is not available right now.
+        for status in ("HTTP 502", "HTTP 504"):
+            with self.subTest(status=status):
+                found = self.markdown(
+                    "[a](https://example.com/one) [b](https://example.com/two)\n"
+                )
+                errors, throttled = references.external_report(
+                    found, probe=self.probe({"https://example.com/one": status}),
+                )
+                self.assertEqual(errors, [])
+                self.assertEqual(len(throttled), 1, throttled)
+
+    def test_a_broken_page_on_a_working_host_is_still_reported(self) -> None:
+        # The rule has to stop somewhere short of `_RETRYABLE_STATUS`. A 500
+        # is a page that is broken rather than a host that is busy, so a docs
+        # page stuck on one must not ride out on its healthy neighbours and
+        # take the run green with it. Same for the request-scoped 4xx that are
+        # worth retrying.
+        for status in ("HTTP 500", "HTTP 408", "HTTP 425"):
+            with self.subTest(status=status):
+                found = self.markdown(
+                    "[a](https://example.com/one) [b](https://example.com/two)\n"
+                )
+                errors, throttled = references.external_report(
+                    found, probe=self.probe({"https://example.com/one": status}),
+                )
+                self.assertEqual(throttled, [])
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(status, errors[0])
+
+    def test_retrying_and_excusing_are_different_questions(self) -> None:
+        # Both sets stay useful, and the narrower one is the one that excuses.
+        self.assertLess(references._THROTTLE_STATUS, references._RETRYABLE_STATUS)
+        self.assertNotIn(500, references._THROTTLE_STATUS)
+
+
+class TestOnlyAThrottledHostIsWorthAThirdAsk(unittest.TestCase):
+    """The second retry is a busy host's alone.
+
+    URLs on a host are asked about one at a time, so an extra ask spent on
+    every failure is wall clock paid by whole runs that are already going red:
+    a URL that hangs goes from ~62s to ~96s, and a host with twenty dead links
+    adds minutes. A throttled host is the one case where asking again is what
+    gets the answer.
+    """
+
+    URL = "https://example.com/thing"
+
+    def setUp(self) -> None:
+        self.slept: list[float] = []
+        patch = mock.patch.object(references.time, "sleep", self.slept.append)
+        patch.__enter__()
+        self.addCleanup(patch.__exit__, None, None, None)
+
+    def probe(self, *answers, retries=references.DEFAULT_RETRIES):
+        """`_probe` over one `(detail, retryable)` per attempt, in order."""
+        asked: list[str] = []
+
+        def attempt(url, timeout):
+            asked.append(url)
+            return answers[min(len(asked), len(answers)) - 1]
+
+        with mock.patch.object(references, "_attempt", attempt):
+            detail = references._probe(self.URL, timeout=1.0, retries=retries)
+        return detail, len(asked)
+
+    def test_a_throttled_host_is_asked_three_times(self) -> None:
+        detail, asked = self.probe(("HTTP 503", True))
+        self.assertEqual((detail, asked), ("HTTP 503", 3))
+
+    def test_a_url_that_hangs_is_asked_twice(self) -> None:
+        # One retry, exactly as before this changed: a timeout carries no
+        # status and asking a third time is as likely to be another 15s wait.
+        detail, asked = self.probe(("timed out", True))
+        self.assertEqual((detail, asked), ("timed out", 2))
+
+    def test_a_broken_page_is_asked_twice(self) -> None:
+        detail, asked = self.probe(("HTTP 500", True))
+        self.assertEqual((detail, asked), ("HTTP 500", 2))
+
+    def test_a_host_that_recovers_on_the_third_ask_is_not_reported(self) -> None:
+        # The point of spending the extra ask.
+        detail, asked = self.probe(("HTTP 503", True), ("HTTP 503", True), ("", False))
+        self.assertEqual((detail, asked), ("", 3))
+
+    def test_the_gap_widens(self) -> None:
+        self.probe(("HTTP 503", True))
+        self.assertEqual(
+            self.slept, [references.RETRY_WAIT_S, references.RETRY_WAIT_S * 2]
+        )
+
+    def test_the_gap_doubles_rather_than_growing_by_a_constant(self) -> None:
+        # Asked over three retries, since the two the default allows are 2s
+        # and 4s either way -- which is why reverting the doubling left the
+        # whole suite green.
+        self.probe(("HTTP 503", True), retries=3)
+        self.assertEqual(self.slept, [2.0, 4.0, 8.0])
+
+    def test_a_url_that_answers_is_never_slept_on(self) -> None:
+        self.assertEqual(self.probe(("", False)), ("", 1))
+        self.assertEqual(self.slept, [])
+
+
+class TestTheBackoffStaysInsideTheDeadline(unittest.TestCase):
+    """`--timeout` bounded the requests and not the waits between them.
+
+    A run with two seconds left spent four of them asleep and then asked
+    anyway, which reports the overrun later than it has to and spends the
+    budget doing nothing. Too little left to wait out the gap is too little to
+    ask again.
+    """
+
+    URL = "https://example.com/thing"
+
+    def setUp(self) -> None:
+        self.slept: list[float] = []
+        patch = mock.patch.object(references.time, "sleep", self.slept.append)
+        patch.__enter__()
+        self.addCleanup(patch.__exit__, None, None, None)
+
+    def probe(self, seconds: float | None):
+        bound = None if seconds is None else deadline.Deadline(seconds, command="evals")
+        previous = deadline.use(bound)
+        self.addCleanup(deadline.use, previous)
+        with mock.patch.object(references, "_attempt", lambda u, t: ("HTTP 503", True)):
+            return references._probe(self.URL, timeout=1.0, retries=2)
+
+    def test_a_bound_with_nothing_left_stops_asking(self) -> None:
+        detail = self.probe(0.0)
+        self.assertEqual(self.slept, [])
+        # What the last attempt said, not the bound's message: the URL did
+        # answer, and 503 is the more useful thing to report.
+        self.assertEqual(detail, "HTTP 503")
+
+    def test_a_bound_shorter_than_the_gap_stops_asking(self) -> None:
+        self.probe(1.0)
+        self.assertEqual(self.slept, [])
+
+    def test_a_bound_with_room_is_not_in_the_way(self) -> None:
+        self.probe(600.0)
+        self.assertEqual(
+            self.slept, [references.RETRY_WAIT_S, references.RETRY_WAIT_S * 2]
+        )
+
+    def test_an_unbounded_run_is_unchanged(self) -> None:
+        self.probe(None)
+        self.assertEqual(
+            self.slept, [references.RETRY_WAIT_S, references.RETRY_WAIT_S * 2]
+        )
+
+
 class TestExternalProbe(unittest.TestCase):
     """When an answer from a server counts as "the reference is fine"."""
 

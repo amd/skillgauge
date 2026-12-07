@@ -243,8 +243,31 @@ which is a fact about the run rather than the link. `HEAD` is asked first and
 asked again as a `GET` whenever it does not come back with one, since plenty of
 hosts refuse the method or ignore it. Hosts are fetched from in parallel, one
 request at a time each: a checker that opens twenty connections to the same
-documentation site gets itself throttled, and a throttled request is
-indistinguishable from link rot.
+documentation site gets itself throttled, and the point of asking politely is
+that the answers mean something.
+
+A host still shedding load says so with a 502, 503 or 504 rather than a 429,
+and that is the common answer from a shared CI egress address. Those are read
+as the host's load and not as rot, but only on a host that answered for at
+least one other URL in the same run — the evidence that it is up at all:
+
+| Case | Reported |
+| --- | --- |
+| 502/503/504, host answered other URLs | not checked, does not fail the run |
+| 502/503/504, every URL on the host failed | unreachable — the host is down |
+| 502/503/504, the only URL on that host | unreachable — no evidence it is up |
+| 500 on a working host | unreachable — a broken page, not a busy host |
+| 404 on a working host | unreachable — a 4xx is an answer |
+| Timeout or reset | unreachable — no status, and as consistent with a URL that hangs |
+
+URLs excused this way are listed under their own heading and counted
+separately in the closing line, as not checked rather than as answered, so the
+run does not read as a clean sweep of a catalogue it only partly asked about.
+A failing URL is asked again once, two seconds later. Only one that came back
+with a throttle status is asked a third time, four seconds after that — the
+extra ask is for a host that is busy, and spending it on a URL that hangs
+would cost the run minutes it never gets back. Both waits are bounded by
+whatever is left of `--timeout`.
 
 Links inside fenced code blocks, inline code spans, and HTML comments are left
 alone — those are illustrations of links rather than promises.
