@@ -3797,6 +3797,184 @@ class TestAnEmptyAnswerIsStillAnAnswer(unittest.TestCase):
         self.assertEqual(source.count('"(no final message)"'), 2)
 
 
+class TestAFailedRunIsNotAnAnswer(unittest.TestCase):
+    """A run the CLI marked failed must not be graded as a reply.
+
+    `is_error` on the `result` event went unread, so a failed run arrived as an
+    ordinary completion carrying the failure text as its answer. The judge then
+    graded that text against the case's expectations and reported them unmet --
+    publishing a gateway outage as the skill having failed to say what it was
+    asked to say.
+
+    Exercised through `run_errored`, which is pure, for the reason the sibling
+    class gives: the unit suite runs without the inspect extra.
+    """
+
+    def test_a_successful_run_reports_no_failure(self) -> None:
+        self.assertIsNone(
+            engine_no_sandbox.run_errored(
+                [{"type": "result", "result": "all done", "is_error": False}]
+            )
+        )
+
+    def test_a_result_event_without_the_field_is_not_a_failure(self) -> None:
+        # The field is absent on harnesses that never set it, and absence must
+        # not read as failure or every such run would error.
+        self.assertIsNone(
+            engine_no_sandbox.run_errored([{"type": "result", "result": "fine"}])
+        )
+
+    def test_a_failed_run_reports_what_the_cli_said(self) -> None:
+        # The real shape: the text that used to reach the judge as the agent's
+        # considered reply.
+        self.assertEqual(
+            engine_no_sandbox.run_errored(
+                [{
+                    "type": "result",
+                    "subtype": "error_during_execution",
+                    "is_error": True,
+                    "result": "API Error: 504 Gateway Timeout",
+                }]
+            ),
+            "API Error: 504 Gateway Timeout",
+        )
+
+    def test_a_failure_with_no_text_still_reports(self) -> None:
+        # Silence from a failed run is still a failed run; returning None here
+        # would grade it as an ordinary empty answer.
+        self.assertEqual(
+            engine_no_sandbox.run_errored([{"type": "result", "is_error": True}]),
+            "no detail given",
+        )
+
+    def test_a_stream_with_no_result_event_reports_no_failure(self) -> None:
+        # Whether the CLI finished at all is `run_completed`'s question.
+        self.assertIsNone(
+            engine_no_sandbox.run_errored(
+                [{"type": "assistant", "message": {"content": []}}]
+            )
+        )
+
+    def test_a_later_success_clears_an_earlier_failure(self) -> None:
+        self.assertIsNone(
+            engine_no_sandbox.run_errored([
+                {"type": "result", "is_error": True, "result": "API Error: 529"},
+                {"type": "result", "is_error": False, "result": "recovered"},
+            ])
+        )
+
+    def test_the_last_failure_wins(self) -> None:
+        self.assertEqual(
+            engine_no_sandbox.run_errored([
+                {"type": "result", "is_error": True, "result": "first"},
+                {"type": "result", "is_error": True, "result": "last"},
+            ]),
+            "last",
+        )
+
+    def test_a_gateway_failure_is_recognised_as_the_provider_s(self) -> None:
+        # The division of labour: `run_errored` says the run failed, and the
+        # existing heuristic says whose fault it was. Both are needed for the
+        # case to land in the errors column marked as an outage rather than as
+        # a skill that misbehaved.
+        failure = engine_no_sandbox.run_errored(
+            [{"type": "result", "is_error": True, "result": "API Error: 504"}]
+        )
+        self.assertTrue(routing.is_provider_error(failure))
+
+    def test_the_driver_refuses_to_grade_a_failed_run(self) -> None:
+        # The behaviour this exists for, read off the solver rather than the
+        # helper: a failed run raises instead of reaching `events_to_messages`.
+        source = inspect.getsource(engine_no_sandbox)
+        self.assertIn("run_errored(events)", source)
+        self.assertIn("reported a failed run", source)
+
+
+class TestOneFailedRunDoesNotEndTheRoutingRun(unittest.TestCase):
+    """Refusing to grade a failed run must not stop the cases behind it.
+
+    Inspect ends an eval at the first errored sample unless it is told
+    otherwise, which cost nothing while a failed harness run arrived as an
+    ordinary completion -- nothing here raised. Once the solver started
+    refusing to hand the harness's failure text to the grader, the first 504
+    ended the whole run and every case behind it went unasked, so a catalogue
+    with one outage in it could only be fixed a case at a time. The behavioral
+    and verify legs already pass `fail_on_error=False`; routing did not.
+    """
+
+    def setUp(self) -> None:
+        self.logs = tempfile.mkdtemp(prefix="ss-fail-on-error-")
+        self.addCleanup(shutil.rmtree, self.logs, True)
+
+    @staticmethod
+    def _cases(ids):
+        return [datasets.Case(id=case_id, skill="alpha", prompt="p",
+                              skill_should_trigger=True) for case_id in ids]
+
+    def _run(self, ids, failing, **kwargs):
+        """`_evaluate` over `ids`, with `failing` raising the way the solver does."""
+        from inspect_ai import Task, eval as real_eval
+        from inspect_ai.dataset import Sample
+        from inspect_ai.solver import solver
+
+        @solver
+        def _the_harness_reported_a_failure():
+            async def solve(state, generate):
+                if state.sample_id in failing:
+                    raise RuntimeError(
+                        "the harness reported a failed run: API Error: 504 "
+                        "Gateway Timeout"
+                    )
+                return state
+            return solve
+
+        seen: dict = {}
+
+        def fake_eval(task, *, log_dir, metadata=None, **passed):
+            # The kwargs `_evaluate` chose, handed to a real eval: the point
+            # of the test is which of them inspect was given.
+            seen.update(passed)
+            return real_eval(
+                Task(name=task.name, solver=_the_harness_reported_a_failure(),
+                     dataset=[Sample(id=case_id, input="p") for case_id in ids]),
+                model="mockllm/model", log_dir=log_dir, display="none",
+                metadata=metadata,
+                fail_on_error=passed.get("fail_on_error", True),
+                max_samples=passed.get("max_samples"),
+            )
+
+        with mock.patch.object(
+            engine_routing, "build_task",
+            lambda *a, **k: types.SimpleNamespace(name="routing"),
+        ):
+            logs = engine_routing._evaluate(
+                fake_eval, self._cases(ids), {"alpha": Path("alpha")},
+                "mockllm/model", "high", engine_routing.NO_SANDBOX,
+                "mockllm/model", None, log_dir=self.logs, **kwargs,
+            )
+        samples = [sample for log in logs for sample in (log.samples or [])]
+        return seen, samples
+
+    def test_the_cases_behind_a_failed_one_are_still_asked(self) -> None:
+        # One at a time, so "the rest never ran" is the only way to lose them.
+        _, samples = self._run(["c1", "c2", "c3", "c4"], {"c1"}, jobs=1)
+        self.assertEqual([s.id for s in samples], ["c1", "c2", "c3", "c4"])
+
+    def test_carrying_on_is_not_the_same_as_forgiving(self) -> None:
+        # The case that could not run still comes back carrying its failure,
+        # which is what `_outcomes` turns into an `_error_outcome`. Only that
+        # case: the four are not all quietly marked errored instead.
+        _, samples = self._run(["c1", "c2", "c3", "c4"], {"c1"}, jobs=1)
+        errored = {s.id for s in samples if s.error}
+        self.assertEqual(errored, {"c1"})
+        self.assertIn("504", str(samples[0].error))
+
+    def test_inspect_is_told_not_to_stop_at_the_first_error(self) -> None:
+        # The flag itself, since its default is the behaviour being fixed.
+        seen, _ = self._run(["c1"], set(), jobs=1)
+        self.assertIs(seen.get("fail_on_error"), False)
+
+
 class TestTheRoomHoldsTheSkillNotItsTests(unittest.TestCase):
     """`evals/` is the answer key, and it was in the room on one leg.
 
