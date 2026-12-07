@@ -59,13 +59,25 @@ ACCEPTED_STATUS = frozenset(range(200, 207)) | {429}
 # an answer, and asking a second time will get the same one.
 _RETRYABLE_STATUS = frozenset({408, 425, 500, 502, 503, 504})
 
+# Worth blaming on the host's load rather than on the link: an edge saying the
+# thing behind it is unavailable right now. Narrower than `_RETRYABLE_STATUS`
+# on purpose. A 500 is a page that is broken rather than a host that is busy,
+# and a 408 or 425 is about this request -- excusing those would let a docs
+# page stuck on 500 ride out on a healthy host and take the run green with it.
+_THROTTLE_STATUS = frozenset({502, 503, 504})
+
 DEFAULT_TIMEOUT_S = 15.0
-# Two retries, backing off. The original reasoning -- a host that ignored four
-# requests will not answer the fifth -- holds for a host that is down, and not
-# for one that is throttling, which is the common case on a shared CI egress
-# address. Two seconds is not patience; 2s then 4s gets a throttled request
-# through often enough to be worth the wall clock, and costs a genuinely dead
-# URL six seconds.
+# Two retries, backing off, for a host that is shedding load. The original
+# reasoning -- a host that ignored four requests will not answer the fifth --
+# holds for a host that is down, and not for one that is throttling, which is
+# the common case on a shared CI egress address. Two seconds is not patience;
+# 2s then 4s gets a throttled request through often enough to be worth the
+# wall clock.
+#
+# Only a throttle status takes the second retry (see `_probe`). URLs on a host
+# are asked about one at a time, so spending it on everything would have made
+# a hanging URL cost ~96s instead of ~62s and a dead host with twenty links
+# ~10 minutes more -- paid on exactly the runs that are already going red.
 DEFAULT_RETRIES = 2
 RETRY_WAIT_S = 2.0
 DEFAULT_JOBS = 16
@@ -436,16 +448,18 @@ def external_report(
     with ThreadPoolExecutor(max_workers=workers) as pool:
         checked = [pair for batch in pool.map(check_host, hosts.values()) for pair in batch]
 
-    # A host that answered for some of its URLs is up, so a transient
-    # server-side status on another of them is that host shedding our load,
-    # not the reference having rotted. That is the reasoning already written
-    # above `ACCEPTED_STATUS` for 429; github.com signals the same thing with
-    # 503, which lands in `_RETRYABLE_STATUS` and failed the run.
+    # A host that answered for some of its URLs is up, so a `_THROTTLE_STATUS`
+    # on another of them is that host shedding our load, not the reference
+    # having rotted. That is the reasoning already written above
+    # `ACCEPTED_STATUS` for 429; github.com signals the same thing with 503,
+    # which failed the run.
     #
-    # Scoped to hosts that demonstrably work, so a host that is genuinely down
-    # -- every one of its URLs failing -- is still reported in full. One URL
-    # on a host is never excused by itself, because a lone URL offers no
-    # evidence either way.
+    # Scoped twice over, so the check keeps its teeth. To hosts that
+    # demonstrably work, so a host that is genuinely down -- every one of its
+    # URLs failing -- is still reported in full, and a lone URL on a host is
+    # never excused by itself because it offers no evidence either way. And to
+    # the statuses an edge returns for load, so a page stuck on 500 beside
+    # twenty healthy ones is still link rot.
     answered = {_host(url) for url, detail in checked if not detail}
 
     errors: list[str] = []
@@ -456,7 +470,7 @@ def external_report(
         seen = ", ".join(
             _where(reference.source, reference.line) for reference in grouped[url]
         )
-        if _is_transient(detail) and _host(url) in answered:
+        if _is_throttled(detail) and _host(url) in answered:
             throttled.append(f"{url} ({detail}), referenced from: {seen}")
             continue
         errors.append(f"{url} is unreachable ({detail}). Referenced from: {seen}.")
@@ -467,8 +481,12 @@ def _host(url: str) -> str:
     return urllib.parse.urlsplit(url).netloc.lower()
 
 
-def _is_transient(detail: str) -> bool:
-    """Whether a failure detail names a status worth blaming on the host.
+def _is_throttled(detail: str) -> bool:
+    """Whether a failure detail names a status worth blaming on the host's load.
+
+    `_THROTTLE_STATUS` rather than `_RETRYABLE_STATUS`: retrying and excusing
+    are different questions. A 500 is worth one more ask and is still the
+    page's own fault if it comes back, so it stays reportable.
 
     Matched off the reported text rather than threaded back through `probe`,
     which is a seam the tests supply and whose `-> str` shape is worth more
@@ -477,7 +495,7 @@ def _is_transient(detail: str) -> bool:
     as consistent with a URL that hangs as with a host under load.
     """
     code = detail.partition("HTTP ")[2].strip() if detail.startswith("HTTP ") else ""
-    return code.isdigit() and int(code) in _RETRYABLE_STATUS
+    return code.isdigit() and int(code) in _THROTTLE_STATUS
 
 
 def external_urls(found: list[Reference]) -> list[str]:
@@ -486,16 +504,34 @@ def external_urls(found: list[Reference]) -> list[str]:
 
 
 def _probe(url: str, *, timeout: float, retries: int) -> str:
-    """Empty when the URL answers, else why it did not."""
+    """Empty when the URL answers, else why it did not.
+
+    The second retry is a throttled host's alone. Everything else -- timeouts,
+    resets, a 500 -- gets the one retry it always got, because the extra ask
+    buys nothing there and URLs on a host are asked about one at a time, so
+    the wall clock it costs lands on whole runs rather than on one URL.
+    """
     detail = ""
     for attempt in range(retries + 1):
         if attempt:
             # Doubling rather than growing by a constant: a host that is
             # shedding load needs the gap to widen, and the first gap is the
             # one most likely to be too short.
-            time.sleep(RETRY_WAIT_S * (2 ** (attempt - 1)))
+            #
+            # Inside the command's bound, which the request timeout already
+            # respects and this did not: a run with four seconds left would
+            # have spent them asleep and then asked anyway, reporting the
+            # overrun later than it had to. Too little left to wait out the
+            # gap means too little to ask again, so the last answer stands.
+            wait = RETRY_WAIT_S * (2 ** (attempt - 1))
+            bound = deadline.active()
+            if bound is not None and bound.remaining() < wait:
+                return detail or bound.message()
+            time.sleep(wait)
         detail, retryable = _attempt(url, timeout)
         if not detail or not retryable:
+            return detail
+        if attempt and not _is_throttled(detail):
             return detail
     return detail
 
