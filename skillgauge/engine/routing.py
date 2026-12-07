@@ -1239,6 +1239,18 @@ def _evaluate(
         log_dir=log_dir or str(Path(".skillgauge") / "logs"),
         # A routing case is a sample, so this is the flag's own words.
         max_samples=jobs if jobs and jobs > 0 else None,
+        # One case that could not run is not a reason to stop asking the
+        # others. Inspect's default is to end the eval at the first errored
+        # sample, which was harmless while nothing here raised: a failed run
+        # arrived as an ordinary completion. Now that `harness_solver` refuses
+        # to hand the harness's own failure text to the grader, the first 504
+        # would take the rest of the room's cases with it and the run would
+        # come back with only the cases that happened to go first -- so an
+        # outage halfway through a catalogue would have to be fixed one case
+        # per run. The behavioral and verify legs already say this; routing
+        # was the leg that did not. `_error_outcome` reports each errored
+        # case, and `--min-accuracy` is scored over the graded ones.
+        fail_on_error=False,
         log_realtime=behavioral.realtime_logging(),
         # skillgauge's own progress lines are the report; inspect's rich display
         # takes over the terminal and produces nothing useful when a CI job
