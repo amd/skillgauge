@@ -43,11 +43,13 @@ You need Python 3.11 or newer, the floor [pyproject.toml](pyproject.toml)
 declares. From a clone:
 
 ```bash
-python -m pip install -e .
+python -m pip install -e '.[inspect]'
 ```
 
-That is enough for the unit suite, the `structural`, `select`, `list-skills`
-and `template` commands, and the `host` engine. The `sandbox` engine is Linux
+A bare `pip install -e .` covers the four commands that run no agent --
+`structural`, `select`, `list-skills` and `template` -- and nothing else. The
+`inspect` extra is the eval engine, which the unit suite and the `host` engine
+both need. The `sandbox` engine is Linux
 only and also needs `pip install -e '.[verify]'` and Docker, or
 `pip install -e '.[verify,podman]'` and podman, which needs more setup;
 [docs/usage.md](docs/usage.md) has the details under "Which engine grades a

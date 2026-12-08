@@ -51,6 +51,7 @@ from skillgauge import (
     deadline,
     engine as engine_module,
     envvars,
+    install as install_module,
     references,
     routing,
     staleness,
@@ -1116,6 +1117,95 @@ class TestActionLauncher(unittest.TestCase):
             (root / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
             with mock.patch.dict(os.environ, {"SKILLGAUGE_ACTION_PATH": str(root)}):
                 self.assertEqual(self.module.action_root(), root)
+
+    # A checkout, spelled by the platform the test runs on. Written out as
+    # `"/action"` these pinned the separator rather than the branch, because
+    # `str(Path("/action"))` is `\action` on Windows, and the four tests
+    # below failed there for a reason none of them is about.
+    ROOT = Path("/action")
+
+    def test_a_command_that_needs_no_agent_installs_without_the_engine(self) -> None:
+        # The point of the split: a repo running only these installed the
+        # whole eval stack to check that markdown links resolve.
+        for command in ("structural", "select", "list-skills", "template"):
+            with self.subTest(command=command):
+                self.assertEqual(
+                    str(self.ROOT), self.module.install_source(self.ROOT, command)
+                )
+
+    def test_a_graded_command_asks_for_the_engine(self) -> None:
+        for command in ("routing", "behavioral", "staleness"):
+            with self.subTest(command=command):
+                self.assertEqual(
+                    f"{self.ROOT}[inspect]",
+                    self.module.install_source(self.ROOT, command),
+                )
+
+    def test_a_command_this_has_never_heard_of_gets_the_engine(self) -> None:
+        # Which way the default points is the whole safety argument. A command
+        # added later, or one the set forgets, installs more than it needs and
+        # runs. The other way round it would stop on a missing wheel.
+        self.assertEqual(
+            f"{self.ROOT}[inspect]",
+            self.module.install_source(self.ROOT, "some-future-command"),
+        )
+
+    def test_arguments_beside_the_command_do_not_change_the_install(self) -> None:
+        self.assertEqual(
+            str(self.ROOT),
+            self.module.install_source(self.ROOT, "structural --external"),
+        )
+
+    def test_the_launcher_actually_installs_what_it_chose(self) -> None:
+        # `install_source` was unit-tested as a pure function and nothing ran
+        # it through `main`, so replacing the call in the argv with the bare
+        # source left every test above passing. CI could not catch it either:
+        # every `uses: ./` step in selftest.yml runs a light command, so the
+        # extra never reached the action. A break there costs every consumer's
+        # graded job a missing engine, with CI green.
+        for command, expected_suffix in (
+            ("structural", ""),
+            ("behavioral", "[inspect]"),
+        ):
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                (root / "pyproject.toml").write_text(
+                    "[project]\nname = 'x'\n", encoding="utf-8"
+                )
+                repo = root / "repo"
+                repo.mkdir()
+                environment = {
+                    "SKILLGAUGE_ACTION_PATH": str(root),
+                    "SKILLGAUGE_COMMAND": command,
+                    "SKILLGAUGE_REPO": str(repo),
+                    "SKILLGAUGE_ARGS": "",
+                    "SKILLGAUGE_STDIN": "",
+                    "GITHUB_OUTPUT": str(root / "out"),
+                }
+                proc = mock.Mock()
+                proc.stdout = iter(())
+                proc.wait.return_value = 0
+                with (
+                    mock.patch.dict(os.environ, environment),
+                    mock.patch.object(
+                        self.module.subprocess, "Popen", return_value=proc
+                    ) as popen,
+                ):
+                    self.module.main()
+                argv = popen.call_args.args[0]
+                self.assertEqual("--from", argv[1])
+                self.assertEqual(f"{root}{expected_suffix}", argv[2])
+
+    def test_every_light_command_is_a_real_subcommand(self) -> None:
+        # Keeps the set honest: a renamed command would otherwise sit here
+        # forever, silently installing the engine it does not need.
+        actions = [
+            action
+            for action in cli.build_parser()._actions
+            if isinstance(action, argparse._SubParsersAction)
+        ]
+        known = set(actions[0].choices)
+        self.assertEqual(set(), self.module.LIGHT_COMMANDS - known)
 
 
 class TestSelection(unittest.TestCase):
@@ -3030,13 +3120,66 @@ class TestEngineInstallHint(unittest.TestCase):
         self.assertIn("--engine claude-code-no-sandbox", engine_module.install_hint("claude-code-no-sandbox"))
 
     def test_it_points_at_a_command_that_would_actually_help(self) -> None:
-        # It used to say `pip install 'skillscope[inspect]'`. inspect_ai is a
-        # required dependency now and the extra is gone, so following that
-        # advice would fail -- reaching this error means a broken or partial
-        # install, and reinstalling is the fix.
+        # It said "reinstall" while the engine was a required dependency,
+        # because reaching this meant a broken install rather than a missing
+        # extra. The engine is the `inspect` extra again, so the fix is to ask
+        # for it -- by both routes, since pip cannot reach a tool environment
+        # `uv tool install` made, and the hint cannot know which the reader has.
         hint = engine_module.install_hint("claude-code")
-        self.assertNotIn("[inspect]", hint)
-        self.assertIn("reinstall", hint.lower())
+        self.assertIn(install_module.install_command("inspect"), hint)
+        self.assertIn(install_module.tool_command("inspect"), hint)
+
+
+class TestEveryInstallHintNamesThePackage(unittest.TestCase):
+    """A hint sends a reader to PyPI, where this package is published.
+
+    It was the repository URL while this tool was called `skillscope`, a name
+    an unrelated project owns on PyPI. The rename settled that, and a hint
+    still naming `git+` sends a reader the long way round and needs `git` on
+    their PATH to follow. The hints and the docs drifted apart once already,
+    so this is asserted over the source rather than over the few messages a
+    test happens to remember: the next hint will be written somewhere this
+    file does not know about.
+    """
+
+    def test_no_module_sends_anyone_to_the_repository_to_install_this(self) -> None:
+        root = Path(skillgauge.__file__).parent
+        offenders = [
+            f"{path.relative_to(root)}:{number}: {line.strip()}"
+            for path in sorted(root.rglob("*.py"))
+            for number, line in enumerate(
+                path.read_text(encoding="utf-8").splitlines(), 1
+            )
+            if re.search(r"install\S*\s[^\n]*git\+\S*skillgauge", line)
+        ]
+        self.assertEqual([], offenders, "\n".join(offenders))
+
+    def test_each_route_is_spelled_the_way_that_route_needs(self) -> None:
+        self.assertEqual(
+            "pip install 'skillgauge[podman]'",
+            install_module.install_command("podman"),
+        )
+        self.assertEqual(
+            "uv tool install --force 'skillgauge[podman]'",
+            install_module.tool_command("podman"),
+        )
+        self.assertNotIn("[", install_module.install_command())
+        # pip installs a missing extra against a package it already has, and
+        # forcing it would replace an editable checkout with the index wheel.
+        # `uv tool install` does need telling, or it reports success and
+        # changes nothing.
+        self.assertNotIn("--force", install_module.install_command("podman"))
+        self.assertIn("--force ", install_module.tool_command("podman"))
+
+    def test_a_standalone_hint_offers_both_routes(self) -> None:
+        # A hint naming one route is wrong for half its readers, and wrong
+        # silently: their command succeeds and the next run refuses as before.
+        lines = install_module.install_lines("inspect").splitlines()
+        self.assertEqual(2, len(lines))
+        self.assertIn(install_module.install_command("inspect"), lines[0])
+        self.assertIn(install_module.tool_command("inspect"), lines[1])
+        for line in lines:
+            self.assertTrue(line.startswith("    "), line)
 
 
 class TestEngineWorkdirPath(unittest.TestCase):
@@ -3202,18 +3345,49 @@ class TestClaudeCodeRefusesTheHostsFilesystem(unittest.TestCase):
                     engine_verify.require()
 
     def test_a_container_provider_is_not_refused_for_being_a_container(self) -> None:
-        # Asserted as "not this refusal" rather than "no refusal at all": the
-        # unit suite runs without the inspect extra on purpose, so `require`
-        # may still stop on the missing wheel. That is a different answer to a
-        # different question, and conflating them made this pass locally and
-        # fail in CI.
+        # Asserted as "not this refusal" rather than "no refusal at all":
+        # `require` may still stop on a missing wheel, which is a different
+        # answer to a different question, and conflating them made this pass
+        # locally and fail in CI.
         os.environ[engine_sandbox.SANDBOX_ENV] = "docker"
         try:
             engine_verify.require()
         except SystemExit as exc:
-            # Whatever it stopped on, it was not the sandbox.
+            # Whatever it stopped on, it was not the sandbox. Asserted on what
+            # the refusal is about rather than on the install syntax it
+            # happens to print: pinning `pip install` here meant that
+            # correcting the install hint failed a test about sandboxes.
             self.assertNotIn("settings.json", str(exc))
-            self.assertIn("pip install", str(exc))
+            self.assertIn("needs the verify extra", str(exc))
+
+
+class TestTheVerifyHintsOfferBothRoutes(unittest.TestCase):
+    """Both of `engine/verify.py`'s hints, pinned the way the engine one is.
+
+    Neither was constrained by anything: the refusal could name the wrong
+    extra, drop a route or lose its install lines altogether and the suite
+    stayed green, because the only assertion that reached either checked the
+    sentence and not the lines under it.
+    """
+
+    def test_the_missing_extra_hint_names_both_routes(self) -> None:
+        for route in (
+            install_module.install_command("verify"),
+            install_module.tool_command("verify"),
+        ):
+            with self.subTest(route=route):
+                self.assertIn(route, engine_verify.INSTALL_HINT)
+
+    def test_the_upgrade_hint_names_both_routes(self) -> None:
+        # Reached when inspect-swe is present but too old for
+        # `claude_code(effort=)`, where an install that is merely there is
+        # exactly the thing that has to change.
+        for route in (
+            install_module.install_command("verify"),
+            install_module.tool_command("verify"),
+        ):
+            with self.subTest(route=route):
+                self.assertIn(route, engine_verify.UPGRADE_HINT)
 
 
 class TestEngineNoSandboxGuard(unittest.TestCase):
@@ -3551,7 +3725,8 @@ class TestEngineSandboxSelection(unittest.TestCase):
             engine_sandbox.require_provider(resolve=unresolvable)
         message = str(caught.exception)
         self.assertIn(engine_sandbox.SANDBOX_ENV, message)
-        self.assertIn("skillgauge[podman]", message)
+        self.assertIn(install_module.install_command("podman"), message)
+        self.assertIn(install_module.tool_command("podman"), message)
 
     def test_a_named_compose_file_that_is_missing_is_an_error(self) -> None:
         self._skill(machine="sandbox: nope.yaml\n")
@@ -3754,9 +3929,9 @@ class TestAnEmptyAnswerIsStillAnAnswer(unittest.TestCase):
     The distinction is still drawn, just in the right place: a stream carrying
     no result event at all is a CLI that never finished.
 
-    Exercised through `run_completed`, which is pure. The unit suite runs
-    without the inspect extra, and a rule reachable only through inspect's
-    message objects would go untested in CI -- which is where it matters.
+    Exercised through `run_completed`, which is pure: a rule reachable only
+    through inspect's message objects costs a real engine to test, and this
+    one is worth testing on every run.
     """
 
     def test_a_run_that_finished_with_an_answer(self) -> None:
@@ -4482,7 +4657,10 @@ class TestEveryLegThinksAsHardAsItWasTold(unittest.TestCase):
         ), mock.patch.object(engine_verify.sys, "platform", "linux"):
             with self.assertRaises(SystemExit) as caught:
                 engine_verify.require()
-        self.assertIn("0.2.71", str(caught.exception))
+        # The whole hint, not just the version in it: an inline message that
+        # named 0.2.71 and dropped the lines that install it would otherwise
+        # pass, and the lines are the half a reader has to act on.
+        self.assertEqual(engine_verify.UPGRADE_HINT, str(caught.exception))
 
     def test_a_current_inspect_swe_is_accepted(self) -> None:
         # The other direction, so the guard cannot pass by always raising.
@@ -4890,9 +5068,8 @@ class TestRoutingStopsAtTheDecision(unittest.TestCase):
     activation reads exactly like an agent that correctly declined to route.
 
     Exercised through `routing_decision`, which is pure, rather than through
-    the approver that wraps it: the unit suite runs without the inspect extra
-    on purpose, and a rule that can only be tested with it would not be tested
-    at all in CI.
+    the approver that wraps it: a rule reachable only through the approver
+    costs a real engine to test, and this one is worth testing on every run.
     """
 
     ROOM = ["alpha", "beta", "gamma"]

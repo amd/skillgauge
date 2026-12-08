@@ -429,7 +429,7 @@ reports are identical whichever you pick.
 
 | `--engine` | Where it runs | Needs |
 | --- | --- | --- |
-| `host` (default) | the host, under `inspect_ai` | the harness's CLI on `PATH` |
+| `host` (default) | the host, under `inspect_ai` | `skillgauge[inspect]` and the harness's CLI on `PATH` |
 | `sandbox` | a container, via `inspect_swe` | `skillgauge[verify]`, Linux only, and a harness with a sandboxed leg |
 
 `claude-code-no-sandbox` and `claude-code` are the older spellings of `host` and

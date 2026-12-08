@@ -59,7 +59,7 @@ All four read one dataset per skill, `<skill>/evals/evals.json`. How to write on
 Run from the root of the repo you want tested.
 
 ```bash
-uv tool install --system-certs skillgauge
+uv tool install --system-certs 'skillgauge[inspect]'
 
 skillgauge structural                        # no agent, no tokens
 skillgauge structural --external             # the same, plus checking external URLs
@@ -67,6 +67,12 @@ skillgauge behavioral --skill my-skill       # needs an authenticated `claude` C
 skillgauge routing --routing-room my-skill,its-neighbour  # also needs a key in the environment
 skillgauge staleness --skill my-skill        # the same key: its baseline has to be an empty room
 ```
+
+`[inspect]` is the eval engine, and only the three commands that run an agent
+need it. A repo checking structure alone can install `skillgauge` without the
+extra and get two packages instead of eighty-six; `structural`, `select`,
+`list-skills` and `template` import none of it. The graded commands refuse
+on an install without it, and the refusal names the lines that add it.
 
 `routing` needs `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` set, and refuses
 to start without one — a `claude login` on its own is not enough. The key is
@@ -133,16 +139,15 @@ How to contribute, and the checks a pull request has to pass, are in
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```bash
-python -m pip install -e .
+python -m pip install -e '.[inspect]'
 python -m unittest discover -s tests -t .
 ```
 
-Runtime dependencies are PyYAML for frontmatter and `evals/machine.yml`,
-`inspect-ai` for the eval framework both engines are built on, and `anthropic`
-for the model client.
-`inspect-ai` became required when the last stdlib-only engine was removed; the
-test suite still runs on the standard library alone, and builds a throwaway
-repo in a temp directory rather than reading the tree it runs in.
+The only runtime dependency is PyYAML, for frontmatter and `evals/machine.yml`.
+The `inspect` extra holds the eval engine: `inspect-ai`, the framework both
+engines are built on, and `anthropic` for the model client. The test suite
+covers the graded commands, so it needs the extra; it builds a throwaway repo
+in a temp directory rather than reading the tree it runs in.
 
 ## License
 

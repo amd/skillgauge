@@ -731,8 +731,8 @@ def routing_decision(
 
     Pure, and deliberately so: it decides with nothing but the call, the room
     and a running count, which means the rule can be tested without inspect
-    installed -- and the unit suite runs without the extras on purpose. The
-    approver below is the thin wrapper that turns this into inspect's vocabulary.
+    installed. The approver below is the thin wrapper that turns this into
+    inspect's vocabulary.
 
     The rule is the legacy engine's, moved earlier. Legacy sees a call in the
     CLI's stream after it has run and then races to kill the process; this sees
