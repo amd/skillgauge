@@ -251,13 +251,20 @@ def skills_in(runs: dict[str, tuple[Path, dict]]) -> list[str]:
     """
     names: set[str] = set()
     for tier, (_, summary) in runs.items():
-        names |= set(summary.get("per_skill") or {})
+        # `per_skill` gets the same filter the case fields get. An empty key
+        # in one of them wrote a file called `.html`, hidden, and reported
+        # success -- these names come out of JSON that may not be ours.
+        names |= {
+            key
+            for key in (summary.get("per_skill") or {})
+            if isinstance(key, str) and key.strip()
+        }
         for case in summary.get("cases") or []:
             if not isinstance(case, dict):
                 continue
             for key in ("skill", "expect", "observed"):
                 value = case.get(key)
-                if isinstance(value, str) and value and not value.startswith("other:"):
+                if isinstance(value, str) and value.strip() and not value.startswith("other:"):
                     names.add(value)
     return sorted(names)
 
@@ -329,10 +336,17 @@ def _structural(tier: Tier, skill: str) -> None:
     passed = [r for r in tier.cases if r.get("status") == "passed"]
     tier.klass = FAIL if failed else PASS
     tier.verdict = "FAILED" if failed else "PASSED"
-    tier.stats = [
-        f"<b>{len(passed)}</b> of {len(tier.cases)} checks passed",
-        f"<b>{len(incomplete)}</b> not requested",
-    ]
+    # Said on the card, not only in the findings table's `where` column. One
+    # repo-wide check failing -- a dead link anywhere, two *other* skills
+    # colliding on a case id -- turns every skill's page red, and the card is
+    # where a reader forms the impression that it was this skill's doing.
+    repo_failed = sum(1 for r in failed if r.get("skill") is None)
+    whose = (
+        f"<b>{len(failed)}</b> failed, {repo_failed} of them the repo's"
+        if repo_failed
+        else f"<b>{len(incomplete)}</b> not requested"
+    )
+    tier.stats = [f"<b>{len(passed)}</b> of {len(tier.cases)} checks passed", whose]
     tier.kpis = [
         (
             str(len(tier.cases)),
@@ -424,32 +438,62 @@ def _routing(tier: Tier, skill: str) -> None:
     tier.body = _routing_body(tier, skill, expected, room)
 
 
+def _staleness_checks(case: dict) -> list[dict]:
+    """The installed side's checks, with the whole-side guard verdict winning.
+
+    `checks_with` is one attempt's evidence -- `staleness._decisive` picks it
+    on the positive claims, knowing nothing about guards -- and it already
+    carries that attempt's guard rows. `guards_with` is the separate roll-up
+    over every attempt, failed if *any* of them broke the guard. Appending
+    one to the other showed each guard twice, and with ``--attempts`` above
+    one the two rows could disagree: the same expectation rendered as held on
+    the decisive attempt and broken on another, with nothing to say which
+    answered for the side. The roll-up is the one that does.
+    """
+    rows: dict[tuple, dict] = {}
+    for check in case.get("checks_with") or []:
+        rows[(check.get("kind"), check.get("expectation"))] = check
+    for guard in case.get("guards_with") or []:
+        rows[(guard.get("kind"), guard.get("expectation"))] = guard
+    return list(rows.values())
+
+
 def _from_staleness(case: dict) -> dict:
     """One `staleness.Comparison`, read as the behavioral case inside it.
 
     A staleness run grades every case twice. The installed side is a
-    behavioral run -- same cases, same checks -- and the baseline is the extra
-    thing it knows. So the page reads the installed side as the tier, and
-    keeps `verdict` for the one claim a behavioral run cannot make: whether
-    the outcome needed the skill.
+    behavioral run, and the baseline is the extra thing it knows. So the page
+    reads the installed side as the tier, and keeps `verdict` for the one
+    claim a behavioral run cannot make: whether the outcome needed the skill.
 
-    None of these field names are the behavioral ones. `passes_with` is a
-    count of attempts rather than a boolean, the checks are split by side, and
-    guards are carried apart from the positive claims because a guard is a
-    claim about the whole side rather than about one attempt.
+    What the field names do not tell you, and what reading them as the
+    behavioral ones got wrong three times over:
+
+    * ``passes_with`` is **not** this case's pass. `staleness._met` counts
+      positive claims and excludes guards on purpose, because a guard that
+      holds either way is not evidence about the skill. A behavioral run
+      grades guards like anything else, so a skill that ran the forbidden
+      thing scored `passes_with == attempts_with` and rendered as a pass with
+      nothing on the page to say otherwise -- and a case that forbids things
+      and claims nothing scored 0 however well it did, and rendered FAILED.
+      The checks decide it here, the way `engine.behavioral` decides it.
+
+    * ``error`` is **either side's**. `staleness.pair` fills it from the
+      first attempt that errored, baseline included, so a baseline that fell
+      over reported this skill's case as unmeasured.
     """
     attempts = case.get("attempts_with") or 0
-    passes = case.get("passes_with") or 0
+    checks = _staleness_checks(case)
     return {
         "id": case.get("id"),
         "skill": case.get("skill"),
-        # Graded, and every graded attempt met its claims. A side that never
-        # produced a grade is not a pass; `errored` below catches it.
-        "passed": bool(attempts) and passes == attempts,
-        # Guards are checks the reader needs to see: a skill that did the
-        # forbidden thing failed, and the row saying so lives here.
-        "checks": list(case.get("checks_with") or []) + list(case.get("guards_with") or []),
-        "error": case.get("error") or (None if attempts else "every attempt errored"),
+        # The rule `engine.behavioral` applies, over the same rows: graded,
+        # something was asserted, and all of it held.
+        "passed": bool(attempts) and bool(checks) and all(c.get("passed") for c in checks),
+        "checks": checks,
+        # The installed side's own silence, not the pair's. A baseline that
+        # errored says nothing about whether this skill was measured.
+        "error": None if attempts else (case.get("error") or "no graded attempt with the skill"),
         "verdict": case.get("verdict"),
         "degraded": bool(case.get("errored_with")),
     }
@@ -495,7 +539,7 @@ def _behavioral(tier: Tier, skill: str) -> None:
     # and without it is no evidence the skill did the work.
     verdicts = [c.get("verdict") for c in cases if c.get("verdict")]
     earns = sum(1 for v in verdicts if v == "earns_it")
-    no_signal = [c for c in cases if c.get("verdict") == "no_signal"]
+    no_signal = [c for c in cases if c.get("verdict") == "no_signal" and c.get("passed")]
 
     # Graded cases only, the way routing scores its own: a case the provider
     # failed measured nothing, and counting it as a failure of the skill is
@@ -591,6 +635,31 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
                     "No `skill_files` or `skill_sections` policy is set, so these checks "
                     "were never a bar to meet.",
                     [str(r.get("check") or "?") for r in unrequested],
+                )
+            )
+        # Everything else the repo switched off. The first cut of this
+        # filter asked for `skill.required_*` and left `skill.body_length`
+        # with the limit off, and the dataset checks with the bar off,
+        # matching no bucket at all -- so a repo that turned one off got an
+        # empty findings table while the evidence fold below still carried
+        # the records.
+        switched_off = [
+            r
+            for r in structural.cases
+            if r.get("status") == "incomplete"
+            and r.get("skill") is None
+            and not str(r.get("check", "")).startswith("skill.required_")
+            and r.get("check") != "reference.external_url"
+        ]
+        if switched_off:
+            found.append(
+                Finding(
+                    UNMEASURED,
+                    TITLES[STRUCTURAL],
+                    "Checks this repo has switched off",
+                    "A record of a question nobody asked, which is not the same as an "
+                    "answer. Each is a bar this repo chose not to hold its skills to.",
+                    [str(r.get("check") or "?") for r in switched_off],
                 )
             )
         unanswerable = [
@@ -714,6 +783,22 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
                     [str(c.get("id") or "?") for c in failed],
                 )
             )
+        flat = [
+            c
+            for c in behavioral.cases
+            if c.get("verdict") == "no_signal" and not c.get("passed") and not c.get("error")
+        ]
+        if flat:
+            found.append(
+                Finding(
+                    UNMEASURED,
+                    TITLES[BEHAVIORAL],
+                    "Case failed with the skill and without it",
+                    "Neither side managed it, so the case says nothing about the skill "
+                    "either way: a broken case, or a hard one.",
+                    [str(c.get("id") or "?") for c in flat],
+                )
+            )
         errored = [c for c in behavioral.cases if c.get("error")]
         if errored:
             found.append(
@@ -725,7 +810,13 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
                     [str(c.get("id") or "?") for c in errored],
                 )
             )
-        no_signal = [c for c in behavioral.cases if c.get("verdict") == "no_signal"]
+        # Gated on the case having passed. `no_signal` only says the two
+        # sides agreed, and they agree when both of them failed too -- for
+        # which "passes with the skill and without it" is the opposite of
+        # what happened, printed beside the row saying it failed.
+        no_signal = [
+            c for c in behavioral.cases if c.get("verdict") == "no_signal" and c.get("passed")
+        ]
         if no_signal:
             found.append(
                 Finding(
@@ -850,7 +941,7 @@ def _routing_body(tier: Tier, skill: str, expected: int, room: list) -> str:
             f'<span class="id">{_esc(case.get("id") or "?")}</span></td>'
             f'<td class="c-nowrap">{_esc(case.get("expect") or "nothing")}</td>'
             f'<td class="c-nowrap">{_esc(case.get("observed") or "nothing")}</td>'
-            f'<td class="c-nowrap">{_chip(PASS if case.get("passed") else FAIL, verdict)}</td></tr>'
+            f'<td class="c-nowrap">{_chip(_routing_klass(case), verdict)}</td></tr>'
         )
     note = ""
     if expected == 0:
@@ -865,6 +956,13 @@ def _routing_body(tier: Tier, skill: str, expected: int, room: list) -> str:
         f"Prompts touching this skill · {len(tier.cases)}",
         _table(["Prompt", "Expected", "Observed", "Verdict"], rows),
     )
+
+
+def _routing_klass(case: dict) -> str:
+    """Pass, fail, or neither. An error is the third thing."""
+    if case.get("verdict") == "error":
+        return SKIP
+    return PASS if case.get("passed") else FAIL
 
 
 def _behavioral_body(tier: Tier, no_signal: list, earns: int, verdicts: list) -> str:
@@ -899,10 +997,17 @@ def _behavioral_body(tier: Tier, no_signal: list, earns: int, verdicts: list) ->
         )
     note = ""
     if verdicts:
+        rest = len(tier.cases) - earns - len(no_signal)
+        tail = (
+            f" The other {rest} came out some way the comparison cannot credit the skill "
+            "for: failed both ways, failed with it and passed without, or never graded."
+            if rest > 0
+            else ""
+        )
         note = (
             f'<p class="note">{earns} of {len(tier.cases)} cases passed with the skill and '
             f"failed without it, which is the only evidence the skill did the work. "
-            f"{len(no_signal)} passed either way and prove nothing.</p>"
+            f"{len(no_signal)} passed either way and prove nothing.{tail}</p>"
         )
     return note + _fold("be-cases", f"Cases · {len(tier.cases)}", "".join(blocks))
 

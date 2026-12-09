@@ -813,23 +813,37 @@ def cmd_report(args: argparse.Namespace) -> int:
         )
         return 1
 
-    written = []
-    for skill in skills:
-        # A skill name becomes a filename here, and the names can come out of
-        # a run file downloaded from somewhere -- that is the point of being
-        # able to render an artifact. `../../x` would otherwise be written
-        # wherever it pointed, creating directories on the way, and report a
-        # success. Refused rather than slugged: a name that cannot be a
-        # folder in a repo is not a skill this run should be writing a page
-        # for, and quietly renaming it would hide which one it was.
-        if not single and (set(skill) & {"/", "\\", ":"} or Path(skill).name != skill):
+    # Every name checked before the first file is written, not as each one
+    # comes up. Refusing from inside the loop left the skills sorting after
+    # the bad one unwritten and unmentioned, which is a worse answer than
+    # either writing them all or writing none.
+    #
+    # A skill name becomes a filename here, and the names can come out of a
+    # run file downloaded from somewhere -- that is the point of being able
+    # to render an artifact. `../../x` would otherwise be written wherever it
+    # pointed, creating directories on the way, and report a success.
+    # Refused rather than slugged: a name that cannot be a folder in a repo
+    # is not a skill this run should be writing a page for, and quietly
+    # renaming it would hide which one it was.
+    if not single:
+        unusable = [
+            name
+            for name in skills
+            if not name.strip()
+            or set(name) & {"/", "\\", ":", "\x00"}
+            or Path(name).name != name
+        ]
+        if unusable:
             print(
-                f"[report] {skill!r} is not a usable skill name, so no file was "
-                "written for it. Name the skills with --skill, or render a single "
-                "page with --output NAME.html.",
+                f"[report] not a usable skill name: {', '.join(repr(n) for n in unusable)}. "
+                "Nothing was written. Name the skills to render with --skill, or render "
+                "a single page with --output NAME.html.",
                 file=sys.stderr,
             )
             return 1
+
+    written = []
+    for skill in skills:
         page = report.build(skill, runs, repo=args.label)
         out = target if single else target / f"{skill}.html"
         out.parent.mkdir(parents=True, exist_ok=True)
