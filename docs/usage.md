@@ -85,6 +85,11 @@ whole command. Routing adds `--jobs`, `--case-timeout`, `--max-tool-calls`,
 `--max-budget-usd`, `--keep-logs`, and `--min-accuracy`. `--help` is the
 authority on all of them.
 
+Every report ends with a `Timeout budget` line, such as `670s / 900s (74%)`,
+and the JSON report carries the same figures under `timeout_budget`. A run that
+used 75% or more of `--timeout` also prints a warning on stderr, so a suite
+drifting toward the cap is visible while it still passes.
+
 ### Making `--max-budget-usd` bind on `claude-code`
 
 The two engines enforce the spend cap differently, and only one of them works
