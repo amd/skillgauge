@@ -15,8 +15,9 @@ body { margin: 0; font: 14px system-ui, sans-serif; }
 img { max-width: 100%; }
 [hidden] { display: none !important; }
 
-  /* Layout: a skill row, three mode cards, a consequence-ranked findings
-     table, then the evidence for whichever mode is open.
+  /* Layout: one header block, three mode cards, the evidence for whichever
+     mode is open directly beneath them, then a consequence-ranked findings
+     table.
 
      Tokens are AI Workbench's, as apps/ui/shared/tailwind-config/shared-styles.css
      pulls them from HeroUI v3: the same names, the same values. Only the
@@ -157,13 +158,16 @@ img { max-width: 100%; }
 
   .surface { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--surface-shadow); }
 
-  .hero { display: flex; flex-direction: column; gap: 0.85rem; }
+  .hero { display: flex; flex-direction: column; gap: 0.7rem; padding: 1.15rem 1.25rem; }
+  .hero .crumb { margin-bottom: -0.15rem; }
+  .hero .lede { max-width: 72ch; }
+  .tally {
+    font-size: var(--font-size-sm); color: var(--muted);
+    font-variant-numeric: tabular-nums; padding-top: 0.6rem;
+    border-top: 1px solid var(--separator);
+  }
   .hero-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; }
 
-  .skillrow { padding: 0.85rem 1.1rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem 0.85rem; }
-  .skillrow .nm { font-weight: 600; font-size: var(--font-size-base); margin-right: auto; display: inline-flex; align-items: center; gap: 0.55rem; }
-  .skillrow .nm code { font-weight: 600; }
-  .skillrow .ct { font-size: var(--font-size-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
 
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.85rem; }
   .card {
@@ -176,7 +180,6 @@ img { max-width: 100%; }
   .card.pass { border-top-color: var(--success); }
   .card.fail { border-top-color: var(--danger); }
   .card.skip { border-top-color: var(--warning); }
-  .card[aria-selected="true"] { background: var(--surface-secondary); border-color: color-mix(in oklab, var(--accent) 35%, var(--border)); }
   .card-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
   .card-label { font-size: var(--font-size-xs); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
   .card-title { font-size: var(--font-size-xl); font-weight: 600; letter-spacing: -0.02em; }
@@ -250,7 +253,6 @@ img { max-width: 100%; }
   .note { border-left: 2px solid var(--accent); padding-left: 0.95rem; color: var(--muted); font-size: var(--font-size-sm); max-width: 68ch; }
   .note.warnline { border-left-color: var(--warning); }
   .prov { font-family: var(--font-mono); font-size: var(--font-size-xs); color: var(--muted); overflow-wrap: anywhere; letter-spacing: 0; }
-  .evidence-head { border-top: 1px solid var(--separator); padding-top: 1.5rem; display: flex; flex-direction: column; gap: 0.3rem; }
   .panel { display: flex; flex-direction: column; gap: 1.15rem; }
   @media (prefers-reduced-motion: no-preference) {
     .card, .box-head, summary, table.t tbody tr { transition: background 120ms ease; }
@@ -260,9 +262,36 @@ img { max-width: 100%; }
      the selected card name it; here all three are in the markup so the page
      is whole without JavaScript, and a panel that is visible on its own has
      to say which tier it belongs to. */
+  .panel-head { display: flex; flex-direction: column; gap: 0.1rem; }
+  .panel-kicker {
+    font-size: var(--font-size-xs); letter-spacing: 0.1em;
+    text-transform: uppercase; color: var(--muted);
+  }
   .panel-title {
     font-size: var(--font-size-xl);
     font-weight: 600;
     letter-spacing: -0.01em;
   }
   .panel + .panel { margin-top: 1.15rem; }
+
+  /* The cards are the control for the panel directly beneath them, so they
+     have to read as pressable before the pointer is on one. The mock relied
+     on `cursor: pointer` and a faint background on the open card: both are
+     cues you only get once you are already there. */
+  .card { transition: border-color 120ms ease, box-shadow 120ms ease, background 120ms ease; }
+  .card:hover { border-color: color-mix(in oklab, var(--accent) 45%, var(--border)); }
+  .card:hover .card-go-text { color: var(--accent); }
+  .card:hover .card-go-mark { transform: translateY(2px); }
+  .card:active { background: var(--surface-secondary); }
+  .card-go {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+    margin-top: auto; padding-top: 0.7rem; border-top: 1px solid var(--separator);
+    font-size: var(--font-size-sm); color: var(--muted);
+  }
+  .card-go-mark { transition: transform 120ms ease; }
+  .card[aria-selected="true"] {
+    background: var(--surface-secondary);
+    border-color: color-mix(in oklab, var(--accent) 55%, var(--border));
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 35%, transparent);
+  }
+  .card[aria-selected="true"] .card-go { color: var(--accent); font-weight: 500; }

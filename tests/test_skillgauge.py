@@ -14155,7 +14155,9 @@ class TestATierThatDidNotRunIsAbsentRatherThanPassing(unittest.TestCase):
         page = self._page_without_structural()
         self.assertIn("prompt for c1", page)
         self.assertIn("b1", page)
-        self.assertIn("MEASURED 2/3", page)
+        # Said once, in the header line, rather than as a chip competing with
+        # the verdict beside it.
+        self.assertIn("2 of 3 tiers measured, structural absent", page)
 
     def test_the_one_that_did_not_is_told_as_absent(self) -> None:
         page = self._page_without_structural()
@@ -14331,7 +14333,7 @@ class TestPassedIsAClaimThatHasToBeEarned(unittest.TestCase):
         page = report.render("demo", self._all_three())
         hero = page[page.index('class="hero-top"'):]
         self.assertIn("PASSED", hero[:hero.index("</div>")])
-        self.assertIn("MEASURED 3/3", page)
+        self.assertIn("All three tiers measured", page)
 
     def test_one_failed_check_takes_the_whole_page_with_it(self) -> None:
         tiers = self._all_three(structural=_structural_run([
@@ -14382,6 +14384,58 @@ class TestThePageIsWholeWithoutJavaScript(unittest.TestCase):
         for tier in report.TIERS:
             opening = page[page.index(f'id="panel-{tier}"'):]
             self.assertNotIn("hidden", opening[:opening.index(">")])
+
+
+class TestTheCardsAndTheEvidenceTheyOpenStayTogether(unittest.TestCase):
+    """A control whose effect is off-screen is a control nobody connects.
+
+    The findings table used to sit between the cards and the panel they
+    switch, so pressing a card changed something below the fold and the
+    cards themselves read as decoration.
+    """
+
+    def _page(self):
+        return report.render("demo", _tiers("demo", behavioral=_behavioral_run(
+            [_behavioral_case("b1", "demo", True)])))
+
+    def test_the_evidence_comes_before_the_findings_table(self) -> None:
+        page = self._page()
+        self.assertLess(page.index('id="panel-structural"'), page.index('aria-label="Findings"'))
+
+    def test_the_cards_come_before_the_evidence_they_open(self) -> None:
+        page = self._page()
+        self.assertLess(page.index('id="tab-structural"'), page.index('id="panel-structural"'))
+
+    def test_a_card_says_it_opens_something(self) -> None:
+        # Not `cursor: pointer` alone: that is a cue only a mouse gets, and
+        # only once it is already on the card.
+        page = self._page()
+        self.assertIn("See the evidence", page)
+
+    def test_the_open_card_says_it_is_the_open_one(self) -> None:
+        page = self._page()
+        card = page[page.index('id="tab-structural"'):]
+        card = card[:card.index("</a>")]
+        self.assertIn('aria-selected="true"', card)
+        self.assertIn("Showing below", card)
+
+    def test_the_header_names_the_skill_once(self) -> None:
+        # Crumb, title and a row underneath all said it; one of them is a
+        # heading and the other two were noise. The crumb carries the repo
+        # and stops there, because ending it in the name of the heading
+        # below it is the same repetition one line up.
+        page = report.render("demo", _tiers("demo"), repo="amd/skills")
+        header = page[page.index('class="hero'):]
+        header = header[:header.index("</header>")]
+        text = re.sub(r"<[^>]+>", " ", header)
+        self.assertEqual(text.count("demo"), 1)
+        self.assertIn("amd/skills", text)
+
+    def test_the_header_carries_one_verdict_and_not_two(self) -> None:
+        page = self._page()
+        header = page[page.index('class="hero'):]
+        header = header[:header.index("</header>")]
+        self.assertEqual(len(re.findall(r'class="chip ', header)), 1)
 
 
 class TestNothingARunWroteIsTrustedAsMarkup(unittest.TestCase):

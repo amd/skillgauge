@@ -809,6 +809,11 @@ def _card(tier: Tier, selected: bool) -> str:
         f"<span>{_esc(tier.detail[:120])}</span>" if tier.detail else ""
     )
     when = f"{tier.source} · {tier.when}" if tier.source else "no run found"
+    # The card has to look like something that can be pressed. `cursor:
+    # pointer` on its own is a cue only the mouse gets, and only once it is
+    # already on top of the card; this is the line that says so while the
+    # pointer is somewhere else, and says which card is the open one.
+    go = "Showing below" if selected else "See the evidence"
     return f"""
     <a class="card {tier.klass}" role="tab" id="tab-{tier.name}" href="#panel-{tier.name}"
        aria-controls="panel-{tier.name}" aria-selected="{str(selected).lower()}"
@@ -818,6 +823,8 @@ def _card(tier: Tier, selected: bool) -> str:
       <div class="card-title">{_esc(TITLES[tier.name])}</div>
       <div class="card-stats">{stats}</div>
       <div class="card-when">{_esc(when)}</div>
+      <div class="card-go"><span class="card-go-text">{go}</span>
+        <span class="card-go-mark" aria-hidden="true">&#8595;</span></div>
     </a>"""
 
 
@@ -906,21 +913,38 @@ def render(skill: str, tiers: dict[str, Tier], repo: str = "") -> str:
         else:
             counts.append(f"{len(tier.cases)} {one if len(tier.cases) == 1 else many}")
 
+    # The counter reads as a sentence in the header rather than as a chip of
+    # its own: the three cards below say the same thing at a glance, and a
+    # second verdict beside the first one only asks a reader which to believe.
+    if len(measured) == len(TIERS):
+        tally = "All three tiers measured"
+    else:
+        missing = [TITLES[n].lower() for n in TIERS if not tiers[n].measured]
+        tally = (
+            f"{len(measured)} of {len(TIERS)} tiers measured, "
+            f"{' and '.join(missing)} absent"
+        )
+
     cards = "".join(_card(tiers[name], i == 0) for i, name in enumerate(TIERS))
     panels = ""
-    for index, name in enumerate(TIERS):
+    for name in TIERS:
         tier = tiers[name]
         inner = tier.body if tier.measured else _absence_body(tier, skill)
         prov = f'<p class="prov">{_esc(tier.prov)}</p>' if tier.prov else ""
         kpis = _kpis(tier.kpis) if tier.kpis else ""
         panels += (
             f'<section class="panel" id="panel-{name}" data-mode="{name}" role="tabpanel"'
-            f' aria-labelledby="tab-{name}" tabindex="-1"{"" if index == 0 else ""}>'
-            f'<h3 class="panel-title">{_esc(TITLES[name])}</h3>{prov}{kpis}{inner}</section>'
+            f' aria-labelledby="tab-{name}" tabindex="-1">'
+            f'<div class="panel-head"><p class="panel-kicker">Evidence</p>'
+            f'<h2 class="panel-title">{_esc(TITLES[name])}</h2></div>'
+            f"{prov}{kpis}{inner}</section>"
         )
 
     occurrences = sum(f.count for f in found)
-    crumb = f"{_esc(repo)} &nbsp;/&nbsp; " if repo else ""
+    # The repo alone. A breadcrumb that ends in the name of the heading
+    # underneath it is the name said twice, which is what the header was
+    # doing three times over before the skill row went.
+    crumb = f'<p class="crumb">{_esc(repo)}</p>' if repo else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -933,28 +957,23 @@ def render(skill: str, tiers: dict[str, Tier], repo: str = "") -> str:
 </head>
 <body>
 <div class="wrap">
-  <p class="crumb">{crumb}<b>{_esc(skill)}</b></p>
-
-  <header class="hero">
+  <header class="hero surface">
+    {crumb}
     <div class="hero-top">
       <h1><code>{_esc(skill)}</code></h1>
       {_chip(overall_klass, overall)}
     </div>
-    <p class="lede">Three tiers, one skill. Structural is free and gates the other two.
-    Routing asks whether this skill fires when it should. Behavioral asks what it does
-    once it has. A tier that did not run says so here rather than going quiet.</p>
+    <p class="lede">Structural gates the two tiers that cost money, routing asks whether
+    this skill fires when it should, behavioral what it does once it has. A tier that did
+    not run says so here rather than going quiet.</p>
+    <p class="tally">{_esc(tally)} &middot; {_esc(" · ".join(counts))}</p>
   </header>
-
-  <div class="surface skillrow">
-    <span class="nm">{_glyph(len(measured) == len(TIERS))} <code>{_esc(skill)}</code></span>
-    {_chip(PASS if len(measured) == len(TIERS) else SKIP,
-           f"MEASURED {len(measured)}/{len(TIERS)}")}
-    <span class="ct">{_esc(" · ".join(counts))}</span>
-  </div>
 
   <section aria-label="Run modes">
     <div class="cards" role="tablist">{cards}</div>
   </section>
+
+  {panels}
 
   <section class="box" aria-label="Findings">
     <button class="box-head" aria-expanded="true" data-fold="find-body">
@@ -970,12 +989,6 @@ def render(skill: str, tiers: dict[str, Tier], repo: str = "") -> str:
       of fixing the finding.</p>
     </div>
   </section>
-
-  <div class="evidence-head">
-    <h2>Evidence</h2>
-    <p class="lede">Each run with its results and what lies behind them.</p>
-  </div>
-  {panels}
 </div>
 <script>{SCRIPT}</script>
 </body>
