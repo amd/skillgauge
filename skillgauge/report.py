@@ -44,6 +44,11 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# What `staleness` calls a check that forbids something. Named here because
+# the roll-up in `guards_with` answers for the whole installed side, and the
+# per-attempt copy of the same guard in `checks_with` does not.
+GUARD_KIND = "unexpected_behavior"
+
 STRUCTURAL = "structural"
 ROUTING = "routing"
 BEHAVIORAL = "behavioral"
@@ -450,12 +455,27 @@ def _staleness_checks(case: dict) -> list[dict]:
     the decisive attempt and broken on another, with nothing to say which
     answered for the side. The roll-up is the one that does.
     """
-    rows: dict[tuple, dict] = {}
+    guards = {g.get("expectation"): g for g in case.get("guards_with") or []}
+    rows: list[dict] = []
+    seen: set = set()
     for check in case.get("checks_with") or []:
-        rows[(check.get("kind"), check.get("expectation"))] = check
-    for guard in case.get("guards_with") or []:
-        rows[(guard.get("kind"), guard.get("expectation"))] = guard
-    return list(rows.values())
+        if check.get("kind") != GUARD_KIND:
+            # Positive claims are kept as they came, every one of them. Two
+            # can carry the same text -- the dataset schema does not forbid
+            # it, and the judge grades each statement separately -- so
+            # collapsing them by text can drop a failing claim behind a
+            # passing twin.
+            rows.append(check)
+            continue
+        key = check.get("expectation")
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append(guards.get(key, check))
+    for key, guard in guards.items():
+        if key not in seen:
+            rows.append(guard)
+    return rows
 
 
 def _from_staleness(case: dict) -> dict:
@@ -495,7 +515,12 @@ def _from_staleness(case: dict) -> dict:
         # errored says nothing about whether this skill was measured.
         "error": None if attempts else (case.get("error") or "no graded attempt with the skill"),
         "verdict": case.get("verdict"),
-        "degraded": bool(case.get("errored_with")),
+        # Deliberately absent. `BehaviorOutcome.degraded` says whether the
+        # provider caused the failure; `staleness.Comparison` does not carry
+        # it, and `errored_with` counts attempts that errored for any reason
+        # -- a failed sandbox build among them. `None` is "nobody recorded
+        # it", which is what the page then declines to claim.
+        "degraded": None,
     }
 
 
@@ -523,8 +548,13 @@ def _behavioral(tier: Tier, skill: str) -> None:
     errored = [c for c in cases if c.get("error")]
     graded = [c for c in cases if not c.get("error")]
     if not graded:
-        degraded = sum(1 for c in cases if c.get("degraded"))
-        tail = " All of them were the provider's failures, not the skill's." if degraded else ""
+        known = [c for c in cases if c.get("degraded") is not None]
+        degraded = sum(1 for c in known if c.get("degraded"))
+        tail = (
+            " All of them were the provider's failures, not the skill's."
+            if degraded and len(known) == len(cases)
+            else ""
+        )
         _absent(
             tier,
             ERRORED,
@@ -538,7 +568,7 @@ def _behavioral(tier: Tier, skill: str) -> None:
     # Only a staleness run carries these: a case that passes with the skill
     # and without it is no evidence the skill did the work.
     verdicts = [c.get("verdict") for c in cases if c.get("verdict")]
-    earns = sum(1 for v in verdicts if v == "earns_it")
+    earns = sum(1 for c in cases if c.get("verdict") == "earns_it" and c.get("passed"))
     no_signal = [c for c in cases if c.get("verdict") == "no_signal" and c.get("passed")]
 
     # Graded cases only, the way routing scores its own: a case the provider
@@ -575,6 +605,22 @@ def _behavioral(tier: Tier, skill: str) -> None:
 # ---------------------------------------------------------------------------
 # Findings
 # ---------------------------------------------------------------------------
+
+
+# How a record that nobody asked for is told apart from one that could not be
+# answered. Both are `incomplete` and both can be repo-wide, and they mean
+# opposite things: the first is a bar this repo declined to set, the second is
+# a bar it set and this run could not measure. `checks.not_requested` is the
+# only producer of the first, and this is the sentence it writes;
+# `TestACheckNobodyCouldAnswerIsNotACheckNobodyRequired` builds a record
+# through it so this cannot drift unnoticed.
+NOT_REQUESTED = ": not requested. "
+
+
+def _never_asked(record: dict) -> bool:
+    """Whether this record is `checks.not_requested`'s, rather than a check
+    that was asked for and could not be answered."""
+    return NOT_REQUESTED in str(record.get("message") or "")
 
 
 def _check_name(record: dict) -> str:
@@ -623,7 +669,7 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
             r
             for r in structural.cases
             if r.get("status") == "incomplete"
-            and r.get("skill") is None
+            and _never_asked(r)
             and str(r.get("check", "")).startswith("skill.required_")
         ]
         if unrequested:
@@ -647,7 +693,7 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
             r
             for r in structural.cases
             if r.get("status") == "incomplete"
-            and r.get("skill") is None
+            and _never_asked(r)
             and not str(r.get("check", "")).startswith("skill.required_")
             and r.get("check") != "reference.external_url"
         ]
@@ -662,10 +708,17 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
                     [str(r.get("check") or "?") for r in switched_off],
                 )
             )
+        # Everything else that came back `incomplete`: asked for, and
+        # unanswerable. Repo-wide ones land here too -- a dataset file that
+        # would not parse leaves `dataset.case_ids_unique` unanswerable for
+        # the whole repo, and filing that under "switched off" told the
+        # author their broken file was a bar nobody had set.
         unanswerable = [
             r
             for r in structural.cases
-            if r.get("status") == "incomplete" and r.get("skill") is not None
+            if r.get("status") == "incomplete"
+            and not _never_asked(r)
+            and r.get("check") != "reference.external_url"
         ]
         if unanswerable:
             found.append(
@@ -673,9 +726,9 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
                     UNMEASURED,
                     TITLES[STRUCTURAL],
                     "Checks that could not be answered at all",
-                    "These are required, and an earlier failure left nothing to check "
+                    "These were asked for, and something earlier left nothing to check "
                     "them against. Fix what failed above and they become answerable.",
-                    [str(r.get("check") or "?") for r in unanswerable],
+                    [_check_name(r) for r in unanswerable],
                 )
             )
         external = [
@@ -684,13 +737,18 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
             if r.get("check") == "reference.external_url" and r.get("status") == "incomplete"
         ]
         if external:
+            # The reason comes off the record rather than being asserted
+            # here. Three producers write this one -- nobody asked for
+            # `--external`, a URL was withdrawn by `--exclude-url`, or the
+            # offline checks failed so the sweep never ran -- and two of them
+            # fire *with* `--external` given, where "not asked for" is wrong.
             found.append(
                 Finding(
                     UNMEASURED,
                     TITLES[STRUCTURAL],
                     "Links to other sites were not fetched",
-                    "`--external` checks them over the network. Not asked for, so not "
-                    "answered, which is not the same as answered and fine.",
+                    " ".join(str(r.get("message") or "").strip() for r in external)
+                    or "Not answered, which is not the same as answered and fine.",
                     ["reference.external_url"],
                 )
             )
@@ -771,7 +829,19 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
             )
 
     if behavioral.measured:
-        failed = [c for c in behavioral.cases if not c.get("passed") and not c.get("error")]
+        # `flat` is reported on its own terms below, and is a subset of
+        # these: listing it in both put the same case id under a FAILED row
+        # and an UNMEASURED one, which no other bucket on this page does.
+        flat_ids = {
+            id(c)
+            for c in behavioral.cases
+            if c.get("verdict") == "no_signal" and not c.get("passed") and not c.get("error")
+        }
+        failed = [
+            c
+            for c in behavioral.cases
+            if not c.get("passed") and not c.get("error") and id(c) not in flat_ids
+        ]
         if failed:
             found.append(
                 Finding(

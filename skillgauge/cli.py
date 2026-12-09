@@ -755,10 +755,12 @@ REPORTS_DIRNAME = Path(".skillgauge") / "reports"
 def cmd_report(args: argparse.Namespace) -> int:
     """Render runs already on disk as one HTML page per skill.
 
-    The only command here that grades nothing. It reads what the other three
-    wrote and exits 0 whatever those runs found: the page reports a failure,
-    it is not itself one, and a CI step that renders the artifact should not
-    fail twice for the same reason the grading step already failed once.
+    The only command here that grades nothing. Nothing a run *found* can fail
+    it: the page reports a failure, it is not itself one, and a CI step that
+    renders the artifact should not fail twice for the reason the grading
+    step already failed once. It exits 1 only when it cannot do its own job
+    -- no runs to read, or a name it will not write a file for -- and in
+    that case it writes nothing at all.
     """
     root = config.active().root
     if args.run:
@@ -830,6 +832,7 @@ def cmd_report(args: argparse.Namespace) -> int:
             name
             for name in skills
             if not name.strip()
+            or name.startswith(".")
             or set(name) & {"/", "\\", ":", "\x00"}
             or Path(name).name != name
         ]

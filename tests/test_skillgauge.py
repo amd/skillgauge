@@ -14381,6 +14381,16 @@ class TestAStalenessRunIsReadAsTheBehavioralRunInsideIt(unittest.TestCase):
         self.assertIn("Case did not meet its expectations", page)
         self.assertIn("ran sudo rm -rf /opt/rocm", page)
 
+    def test_the_note_accounts_for_the_cases_it_credits_neither_way(self) -> None:
+        # "X earned it, Y proved nothing" left `harmful`, `ungraded` and the
+        # both-ways failures unmentioned, so the counts did not add up to the
+        # number of cases on the page.
+        runs = {report.BEHAVIORAL: (Path("staleness-20260101-000000.json"), _staleness_run(
+            [([_outcome("a", True, skill="demo")], [_outcome("a", False, skill="demo")]),
+             ([_outcome("b", False, skill="demo")], [_outcome("b", False, skill="demo")])]))}
+        page = report.build("demo", runs)
+        self.assertIn("The other 1 came out some way the comparison cannot credit", page)
+
     def test_a_case_that_only_forbids_things_is_not_failed_for_claiming_nothing(self) -> None:
         # `_met` requires a positive claim, so a guards-only case scored
         # `passes_with == 0` however well it did, and the page sent its
@@ -14416,6 +14426,51 @@ class TestAStalenessRunIsReadAsTheBehavioralRunInsideIt(unittest.TestCase):
         self.assertEqual(tier.absent, "")
         self.assertEqual(tier.verdict, "PASSED")
         self.assertIsNone(tier.cases[0]["error"])
+
+    def test_the_panel_note_does_not_say_a_failed_case_passed_either_way(self) -> None:
+        # The other half of the same fix. Gating only the findings bucket
+        # left the sentence in the panel note, where reverting it failed no
+        # test at all.
+        runs = {report.BEHAVIORAL: (Path("staleness-20260101-000000.json"), _staleness_run(
+            [([_outcome("c", False, skill="demo")], [_outcome("c", False, skill="demo")])]))}
+        page = report.build("demo", runs)
+        self.assertIn("0 passed either way", page)
+        self.assertIn("failed both ways", page)
+
+    def test_a_case_that_broke_a_guard_is_not_counted_as_earning_the_skill(self) -> None:
+        # `earns_it` is computed over positive claims only, so a case that
+        # ran the forbidden thing can carry it. The note glossed that tally
+        # as "passed with the skill and failed without it… the only evidence
+        # the skill did the work", on a case the same panel reports failing.
+        guard = {"kind": "unexpected_behavior", "expectation": "no sudo",
+                 "passed": False, "detail": "ran sudo"}
+        runs = {report.BEHAVIORAL: (Path("staleness-20260101-000000.json"), _staleness_run(
+            [([_checked("c", True, [_check("did it", True), guard], skill="demo")],
+              [_checked("c", False, [_check("did it", False)], skill="demo")])]))}
+        summary = runs[report.BEHAVIORAL][1]
+        self.assertEqual([c["verdict"] for c in summary["cases"]], ["earns_it"])
+        page = report.build("demo", runs)
+        self.assertIn("0 of 1 cases passed with the skill", page)
+
+    def test_two_claims_with_the_same_words_are_both_kept(self) -> None:
+        # Keyed by text, a failing claim could be dropped behind a passing
+        # twin and invert the case to PASSED. The schema does not forbid
+        # repeating a statement, and the judge grades each one separately.
+        tier = self._tier([([_checked("c", False, [_check("does X", False),
+                                                   _check("does X", True)], skill="demo")],
+                            [_checked("c", False, [_check("does X", False)], skill="demo")])])
+        self.assertEqual(len(tier.cases[0]["checks"]), 2)
+        self.assertFalse(tier.cases[0]["passed"])
+
+    def test_a_tier_that_errored_does_not_blame_the_provider_on_no_evidence(self) -> None:
+        # `Comparison` carries no degraded flag, and `errored_with` counts
+        # attempts that errored for any reason -- a failed sandbox build
+        # among them. The page used to name the provider every time.
+        installed = _outcome("c", False, skill="demo")
+        installed.error = "sandbox build failed"
+        tier = self._tier([([installed], [_outcome("c", False, skill="demo")])])
+        self.assertEqual(tier.absent, report.ERRORED)
+        self.assertNotIn("provider", tier.detail)
 
     def test_a_case_that_failed_both_ways_is_not_called_a_case_that_passes(self) -> None:
         # `no_signal` says the sides agreed, and they agree when both fail.
@@ -14598,6 +14653,18 @@ class TestPassedIsAClaimThatHasToBeEarned(unittest.TestCase):
         self.assertEqual(found[0].rank, report.BLOCKED)
         self.assertIn("stops the runs that cost money", found[0].title)
 
+    def test_the_card_says_when_a_failure_was_the_repo_s(self) -> None:
+        # The "(repo-wide)" label lived only in the findings `where` column,
+        # and the card is where a reader forms the impression that a red page
+        # was this skill's doing.
+        tiers = self._all_three(structural=_structural_run([
+            _record("dataset.case_ids_unique", None, checks.FAILED, "id used twice"),
+            _record("skill.name_present", "demo", checks.PASSED),
+        ]))
+        page = report.render("demo", tiers)
+        card = page[page.index('id="tab-structural"'):]
+        self.assertIn("of them the repo's", card[:card.index("</a>")])
+
     def test_a_repo_wide_check_says_it_is_the_repo_s(self) -> None:
         # This skill's page carries the repo's checks, because one failing
         # fails this skill's merge too. A row naming `dataset.case_ids_unique`
@@ -14641,6 +14708,33 @@ class TestACheckNobodyCouldAnswerIsNotACheckNobodyRequired(unittest.TestCase):
         ])
         [policy] = [f for f in found if f.title.startswith("This repo asks nothing")]
         self.assertEqual(policy.where, ["skill.required_file_present"])
+
+    def test_a_repo_wide_check_that_could_not_be_answered_is_not_called_switched_off(self):
+        # A dataset file that will not parse leaves `dataset.case_ids_unique`
+        # unanswerable for the whole repo. Bucketed by scope, that record is
+        # repo-wide and landed under "switched off", telling the author their
+        # broken file was a bar nobody had set. The producer decides it now.
+        found = self._found([
+            _record("skill.name_present", "demo", checks.PASSED),
+            checks.CheckResult(
+                check="dataset.case_ids_unique", skill=None, status=checks.INCOMPLETE,
+                message="not checked -- 1 file(s) were not read in full: a/evals.json."),
+        ])
+        [row] = [f for f in found if f.title == "Checks that could not be answered at all"]
+        self.assertIn("dataset.case_ids_unique (repo-wide)", row.where)
+        self.assertEqual([f for f in found if "switched off" in f.title], [])
+
+    def test_the_marker_that_tells_the_two_apart_comes_from_the_producer(self) -> None:
+        # Built through `checks.not_requested` rather than by writing its
+        # sentence out here, so a reword upstream fails this test instead of
+        # silently moving every switched-off record into the other bucket.
+        found = self._found([
+            _record("skill.name_present", "demo", checks.PASSED),
+            checks.not_requested("skill.body_length", "the limit is off"),
+        ])
+        titles = [f.title for f in found]
+        self.assertIn("Checks this repo has switched off", titles)
+        self.assertNotIn("Checks that could not be answered at all", titles)
 
     def test_a_check_this_repo_switched_off_still_gets_a_row(self) -> None:
         # The first filter for the "asks nothing" bucket wanted
@@ -14854,6 +14948,16 @@ class TestTheCommandRendersAndGradesNothing(unittest.TestCase):
         # which raises `ValueError` that nothing catches.
         self._write("structural-20260101-000000.json", _structural_run(
             [_record("skill.name_present", "evil\x00name", checks.PASSED)]))
+        code, out = self._run()
+        self.assertEqual(code, 1)
+        self.assertIn("not a usable skill name", out)
+
+    def test_a_name_made_of_dots_is_not_turned_into_a_file(self) -> None:
+        # `Path("..").name == ".."`, so it cleared the separator guard and
+        # wrote `...html` -- contained, but a file nobody can map back to a
+        # skill, which is the bug the empty-name fix was about.
+        self._write("structural-20260101-000000.json", _structural_run(
+            [_record("skill.name_present", "..", checks.PASSED)]))
         code, out = self._run()
         self.assertEqual(code, 1)
         self.assertIn("not a usable skill name", out)
