@@ -134,17 +134,14 @@ img { max-width: 100%; }
   h2 { font-size: var(--font-size-xl); }
   p { margin: 0; }
   code, .mono { font-family: var(--font-mono); letter-spacing: 0; }
-  .tnum { font-variant-numeric: tabular-nums; }
   .lede { color: var(--muted); max-width: 64ch; }
   .crumb { font-size: var(--font-size-sm); color: var(--muted); }
-  .crumb b { color: var(--foreground); font-weight: 500; }
 
   /* Shape differs as well as hue, because AIWB's warning sits under 3:1 on
      the light surface and a status must never ride on colour alone. */
   .g { width: 10px; height: 10px; flex: none; display: inline-block; }
   .g-pass { background: var(--success); border-radius: 50%; }
   .g-fail { background: var(--danger); border-radius: 3px; }
-  .g-skip { border: 2px solid var(--warning); border-radius: 50%; }
 
   .chip {
     font-size: var(--font-size-xs); font-weight: 600; letter-spacing: 0.06em;
@@ -193,7 +190,7 @@ img { max-width: 100%; }
     appearance: none; font: inherit; letter-spacing: inherit; color: inherit; cursor: pointer;
     padding: 0.85rem 1.1rem; background: var(--surface-secondary); border: 0; border-bottom: 1px solid var(--separator);
   }
-  .box-head h3 { font-size: var(--font-size-base); font-weight: 600; margin-right: auto; }
+  .box-title { font-size: var(--font-size-base); font-weight: 600; margin-right: auto; }
   .box-head .caret { color: var(--muted); font-size: 0.6rem; transition: transform 140ms ease; }
   .box-head[aria-expanded="false"] .caret { transform: rotate(-90deg); }
   .box-head[aria-expanded="false"] { border-bottom: 0; }

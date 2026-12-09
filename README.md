@@ -114,12 +114,13 @@ You may also choose to customize or even disable some tests if you prefer it. Se
 | `skillgauge select` | The CI plan for a change, as JSON. |
 | `skillgauge list-skills` | The skills that have a dataset, as JSON. |
 | `skillgauge template` | The dataset template a new skill starts from. |
-| `skillgauge report` | Those runs as one HTML page per skill, rendered from the JSON. |
+| `skillgauge report` | The runs above as one HTML page per skill, rendered from their JSON. |
 
 `--help` on any of them is the reference. Reports go to stdout as markdown, to
 `$GITHUB_STEP_SUMMARY` under Actions, and to JSON under `.skillgauge/runs/` in
-the repo under test — worth adding to `.gitignore`. Every command writes one,
-whether it passed or failed; what `structural` records is
+the repo under test — worth adding to `.gitignore`. Every command that grades
+something writes one, whether it passed or failed; `report` writes none of the
+three, because it reads those files rather than producing them. what `structural` records is
 [one entry per check](https://github.com/amd/skillgauge/blob/main/docs/usage.md#what-a-run-records),
 including the checks it could not make.
 

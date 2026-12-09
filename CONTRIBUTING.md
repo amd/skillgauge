@@ -46,8 +46,8 @@ declares. From a clone:
 python -m pip install -e .
 ```
 
-That is enough for the unit suite, the `structural`, `select`, `list-skills`
-and `template` commands, and the `host` engine. The `sandbox` engine is Linux
+That is enough for the unit suite, the `structural`, `select`, `list-skills`,
+`template` and `report` commands, and the `host` engine. The `sandbox` engine is Linux
 only and also needs `pip install -e '.[verify]'` and Docker, or
 `pip install -e '.[verify,podman]'` and podman, which needs more setup;
 [docs/usage.md](docs/usage.md) has the details under "Which engine grades a

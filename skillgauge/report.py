@@ -153,15 +153,18 @@ def identify(summary: object) -> str | None:
     if "confusion" in summary:
         return ROUTING
     totals = summary.get("totals") or {}
-    if isinstance(totals, dict) and "checks" in totals:
+    if not isinstance(totals, dict):
+        return None
+    if "checks" in totals:
         return BEHAVIORAL
-    cases = summary.get("cases")
-    if isinstance(cases, list) and any(
-        isinstance(case, dict) and "passed_without" in case for case in cases
-    ):
-        # A staleness run: the same cases graded with the skill and without
-        # it. Its graded arm *is* a behavioral run, with a baseline beside it,
-        # so it answers for the behavioral tier and carries one extra verdict.
+    # A staleness run: the same cases graded with the skill and without it.
+    # Its installed arm *is* a behavioral run, with a baseline beside it, so
+    # it answers for the behavioral tier and carries one extra verdict.
+    #
+    # Keyed off `totals`, which `staleness.summarize` always fills, rather
+    # than off a field on a case: a run of nothing still has to be
+    # recognisable as the run it was.
+    if "discriminating" in totals or "guard_checks" in totals:
         return BEHAVIORAL
     return None
 
@@ -182,7 +185,7 @@ def collect(paths: list[Path]) -> dict[str, tuple[Path, dict]]:
     otherwise: a run written with ``--output`` keeps whatever name it was
     given, and copying a file forward should not make it the latest word.
     """
-    best: dict[str, tuple[tuple, Path, dict]] = {}
+    best: dict[str, tuple[str, Path, dict]] = {}
     for path in paths:
         summary = load(path)
         tier = identify(summary)
@@ -202,26 +205,41 @@ def discover(runs_dir: Path) -> list[Path]:
     return sorted(directory.glob("*.json"), key=_age, reverse=True)
 
 
-def _age(path: Path) -> tuple:
+def _moment(path: Path) -> time.struct_time | None:
+    """When this run happened: its stamp where it has one, else its mtime.
+
+    A filename can carry digits in that shape and still name no date --
+    ``…-20261345-996000.json`` matches and is not a time -- so the parse is
+    allowed to fail back to the mtime rather than ending the command in a
+    traceback from `strptime`.
+    """
     stamp = _STAMP.search(Path(path).name)
     if stamp:
-        return (1, stamp.group(1) + stamp.group(2))
+        try:
+            return time.strptime(stamp.group(1) + stamp.group(2), "%Y%m%d%H%M%S")
+        except ValueError:
+            pass
     try:
-        return (0, time.strftime("%Y%m%d%H%M%S", time.localtime(path.stat().st_mtime)))
+        return time.localtime(Path(path).stat().st_mtime)
     except OSError:
-        return (0, "")
+        return None
+
+
+def _age(path: Path) -> str:
+    """A sort key where every run is compared on the same scale.
+
+    One key for both kinds. Ranking stamped files above unstamped ones, as
+    an earlier cut did, made *having* a stamp beat being recent: a run from
+    2020 named by the convention outranked one written seconds ago under
+    ``--output``, in a directory where mixing the two is the normal case.
+    """
+    moment = _moment(path)
+    return time.strftime("%Y%m%d%H%M%S", moment) if moment else ""
 
 
 def _when(path: Path) -> str:
-    stamp = _STAMP.search(Path(path).name)
-    if stamp:
-        moment = time.strptime(stamp.group(1) + stamp.group(2), "%Y%m%d%H%M%S")
-    else:
-        try:
-            moment = time.localtime(path.stat().st_mtime)
-        except OSError:
-            return ""
-    return time.strftime("%d %b %Y, %H:%M", moment)
+    moment = _moment(path)
+    return time.strftime("%d %b %Y, %H:%M", moment) if moment else ""
 
 
 def skills_in(runs: dict[str, tuple[Path, dict]]) -> list[str]:
@@ -406,26 +424,61 @@ def _routing(tier: Tier, skill: str) -> None:
     tier.body = _routing_body(tier, skill, expected, room)
 
 
+def _from_staleness(case: dict) -> dict:
+    """One `staleness.Comparison`, read as the behavioral case inside it.
+
+    A staleness run grades every case twice. The installed side is a
+    behavioral run -- same cases, same checks -- and the baseline is the extra
+    thing it knows. So the page reads the installed side as the tier, and
+    keeps `verdict` for the one claim a behavioral run cannot make: whether
+    the outcome needed the skill.
+
+    None of these field names are the behavioral ones. `passes_with` is a
+    count of attempts rather than a boolean, the checks are split by side, and
+    guards are carried apart from the positive claims because a guard is a
+    claim about the whole side rather than about one attempt.
+    """
+    attempts = case.get("attempts_with") or 0
+    passes = case.get("passes_with") or 0
+    return {
+        "id": case.get("id"),
+        "skill": case.get("skill"),
+        # Graded, and every graded attempt met its claims. A side that never
+        # produced a grade is not a pass; `errored` below catches it.
+        "passed": bool(attempts) and passes == attempts,
+        # Guards are checks the reader needs to see: a skill that did the
+        # forbidden thing failed, and the row saying so lives here.
+        "checks": list(case.get("checks_with") or []) + list(case.get("guards_with") or []),
+        "error": case.get("error") or (None if attempts else "every attempt errored"),
+        "verdict": case.get("verdict"),
+        "degraded": bool(case.get("errored_with")),
+    }
+
+
 def _behavioral(tier: Tier, skill: str) -> None:
     everything = [c for c in tier.summary.get("cases") or [] if isinstance(c, dict)]
-    # A staleness run records no skill on the case, because every case in one
-    # belongs to the single skill the run was about. Falling back to the whole
-    # list keeps those runs readable instead of reporting them as absent.
-    named = [c for c in everything if c.get("skill") == skill]
-    per_skill = tier.summary.get("per_skill") or {}
-    cases = named or ([] if per_skill and skill not in per_skill else everything)
+    stale = any("checks_with" in c or "passes_with" in c for c in everything)
+    if stale:
+        everything = [_from_staleness(case) for case in everything]
+    # By the name on the case, and by nothing else. Falling back to "every
+    # case in the file" when a skill is not among them attributes another
+    # skill's results to this one, and the page cannot show the difference.
+    cases = [c for c in everything if c.get("skill") == skill]
     tier.cases = cases
 
     if not cases:
+        others = sorted({str(c.get("skill")) for c in everything if c.get("skill")})
+        whose = f" It covers {', '.join(others)}." if others else ""
         _absent(
             tier,
             NOT_IN_RUN,
-            f"`{tier.source}` ran {len(everything)} case(s), none of them `{skill}`'s. "
-            "A behavioral run installs one skill at a time.",
+            f"`{tier.source}` ran {len(everything)} case(s), none of them `{skill}`'s."
+            f"{whose} A behavioral run installs one skill at a time.",
         )
         return
     errored = [c for c in cases if c.get("error")]
-    if len(errored) == len(cases):
+    graded = [c for c in cases if not c.get("error")]
+    if not graded:
         degraded = sum(1 for c in cases if c.get("degraded"))
         tail = " All of them were the provider's failures, not the skill's." if degraded else ""
         _absent(
@@ -435,19 +488,22 @@ def _behavioral(tier: Tier, skill: str) -> None:
         )
         return
 
-    passed = [c for c in cases if c.get("passed")]
+    passed = [c for c in graded if c.get("passed")]
     checks = [k for c in cases for k in c.get("checks") or []]
     met = [k for k in checks if k.get("passed")]
-    # Only present on a staleness run: a case that passes with the skill and
-    # without it is no evidence the skill did the work.
+    # Only a staleness run carries these: a case that passes with the skill
+    # and without it is no evidence the skill did the work.
     verdicts = [c.get("verdict") for c in cases if c.get("verdict")]
     earns = sum(1 for v in verdicts if v == "earns_it")
     no_signal = [c for c in cases if c.get("verdict") == "no_signal"]
 
-    tier.klass = PASS if len(passed) == len(cases) else FAIL
+    # Graded cases only, the way routing scores its own: a case the provider
+    # failed measured nothing, and counting it as a failure of the skill is
+    # the error-is-not-a-failure rule broken in the one tier that states it.
+    tier.klass = PASS if len(passed) == len(graded) else FAIL
     tier.verdict = "PASSED" if tier.klass == PASS else "FAILED"
     tier.stats = [
-        f"<b>{len(passed)}</b> of {len(cases)} cases passed",
+        f"<b>{len(passed)}</b> of {len(graded)} graded cases passed",
         (
             f"<b>{earns}</b> of {len(cases)} earned the skill"
             if verdicts
@@ -456,7 +512,7 @@ def _behavioral(tier: Tier, skill: str) -> None:
     ]
     tier.kpis = [
         (str(len(cases)), "cases run", ""),
-        (str(len(passed)), "cases passed", ""),
+        (f"{len(passed)}/{len(graded)}", "graded cases passed", ""),
         (f"{len(met)}/{len(checks)}", "expectations met", ""),
         (
             (str(earns) if verdicts else str(len(errored))),
@@ -467,13 +523,26 @@ def _behavioral(tier: Tier, skill: str) -> None:
     meta = tier.summary.get("meta") or {}
     model = meta.get("model") or "unrecorded model"
     engine = meta.get("engine") or meta.get("harness") or "default engine"
-    tier.prov = f"{tier.source} · {model} · {engine}"
+    arm = " · the installed arm of a staleness run" if stale else ""
+    tier.prov = f"{tier.source} · {model} · {engine}{arm}"
     tier.body = _behavioral_body(tier, no_signal, earns, verdicts)
 
 
 # ---------------------------------------------------------------------------
 # Findings
 # ---------------------------------------------------------------------------
+
+
+def _check_name(record: dict) -> str:
+    """A check id, saying so when the check was asked of the repo.
+
+    A skill's page carries the repo-wide checks too, because one of them
+    failing fails that skill's merge. But `dataset.case_ids_unique` can fail
+    over two *other* skills colliding, and a row naming it on this skill's
+    page with nothing else said reads as this skill's fault.
+    """
+    name = str(record.get("check") or "?")
+    return name if record.get("skill") else f"{name} (repo-wide)"
 
 
 def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
@@ -496,15 +565,24 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
                     "Structural checks failed, which stops the runs that cost money",
                     "The gate runs before a token is spent, so anything below may be "
                     "missing because of this rather than on its own account.",
-                    [str(r.get("check") or "?") for r in failed],
+                    [_check_name(r) for r in failed],
                 )
             )
-        policy = [
+        # Two families of `incomplete` that mean opposite things, and used to
+        # be reported as one. A repo-wide record (`skill is None`) is a check
+        # this repo never asked for; a per-skill one is a check that *is*
+        # required and could not be answered, because something earlier in
+        # the chain failed. Telling an author that `skill.name_present` "was
+        # never a bar to meet" because their frontmatter will not parse is
+        # the report excusing the very thing it is there to catch.
+        unrequested = [
             r
             for r in structural.cases
-            if r.get("status") == "incomplete" and str(r.get("check", "")).startswith("skill.")
+            if r.get("status") == "incomplete"
+            and r.get("skill") is None
+            and str(r.get("check", "")).startswith("skill.required_")
         ]
-        if policy:
+        if unrequested:
             found.append(
                 Finding(
                     UNMEASURED,
@@ -512,7 +590,23 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
                     "This repo asks nothing of a skill beyond the format",
                     "No `skill_files` or `skill_sections` policy is set, so these checks "
                     "were never a bar to meet.",
-                    [str(r.get("check") or "?") for r in policy],
+                    [str(r.get("check") or "?") for r in unrequested],
+                )
+            )
+        unanswerable = [
+            r
+            for r in structural.cases
+            if r.get("status") == "incomplete" and r.get("skill") is not None
+        ]
+        if unanswerable:
+            found.append(
+                Finding(
+                    UNMEASURED,
+                    TITLES[STRUCTURAL],
+                    "Checks that could not be answered at all",
+                    "These are required, and an earlier failure left nothing to check "
+                    "them against. Fix what failed above and they become answerable.",
+                    [str(r.get("check") or "?") for r in unanswerable],
                 )
             )
         external = [
@@ -534,8 +628,14 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
 
     if routing.measured:
         stats = (routing.summary.get("per_skill") or {}).get(skill) or {}
+        # Graded only. An errored outcome has `observed is None` exactly like
+        # a prompt the skill ignored, and `routing.summarize` leaves it out of
+        # `per_skill` -- so reading one as a miss puts a FAILED row under a
+        # tier card that scored the run without it.
+        graded = [c for c in routing.cases if c.get("verdict") != "error"]
+        errored = [c for c in routing.cases if c.get("verdict") == "error"]
         false_fires = [
-            c for c in routing.cases if c.get("observed") == skill and c.get("expect") != skill
+            c for c in graded if c.get("observed") == skill and c.get("expect") != skill
         ]
         if false_fires:
             found.append(
@@ -548,9 +648,7 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
                     [str(c.get("id") or "?") for c in false_fires],
                 )
             )
-        missed = [
-            c for c in routing.cases if c.get("expect") == skill and c.get("observed") is None
-        ]
+        missed = [c for c in graded if c.get("expect") == skill and c.get("observed") is None]
         if missed:
             found.append(
                 Finding(
@@ -562,9 +660,20 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
                     [str(c.get("id") or "?") for c in missed],
                 )
             )
+        if errored:
+            found.append(
+                Finding(
+                    UNMEASURED,
+                    TITLES[ROUTING],
+                    "Prompt errored before the router answered",
+                    "An error is not a miss: nobody found out what this skill would "
+                    "have done with these.",
+                    [str(c.get("id") or "?") for c in errored],
+                )
+            )
         lost = [
             c
-            for c in routing.cases
+            for c in graded
             if c.get("expect") == skill
             and c.get("observed") is not None
             and c.get("observed") != skill
@@ -671,6 +780,9 @@ def _glyph(ok: bool) -> str:
 
 
 def _kpis(kpis: list) -> str:
+    # `label` is interpolated raw so a `<br>` can split a long one. Every
+    # caller passes a literal from this module; nothing a run wrote may reach
+    # it. The number beside it is escaped.
     cells = "".join(
         f'<div class="kpi {klass}"><div class="n">{_esc(number)}</div>'
         f'<div class="k">{label}</div></div>'
@@ -683,7 +795,8 @@ def _fold(uid: str, title: str, inner: str, open_: bool = True) -> str:
     return f"""
       <div class="box">
         <button class="box-head" aria-expanded="{str(open_).lower()}" data-fold="{uid}">
-          <span class="caret" aria-hidden="true">&#9660;</span><h3>{_esc(title)}</h3>
+          <span class="caret" aria-hidden="true">&#9660;</span>
+          <span class="box-title">{_esc(title)}</span>
         </button>
         <div id="{uid}"{"" if open_ else " hidden"}>{inner}</div>
       </div>"""
@@ -779,8 +892,8 @@ def _behavioral_body(tier: Tier, no_signal: list, earns: int, verdicts: list) ->
         blocks.append(
             f'<details class="case"{"" if shut else " open"}><summary>'
             f'{_glyph(bool(case.get("passed")))}'
-            f'<div class="row-main"><span class="row-id">{_esc(case.get("id") or "?")}</span>'
-            f'<span class="row-sub">{met} of {len(checks)} expectations met</span></div>'
+            f'<span class="row-main"><span class="row-id">{_esc(case.get("id") or "?")}</span>'
+            f'<span class="row-sub">{met} of {len(checks)} expectations met</span></span>'
             f"{chip}</summary>"
             f'<div class="case-body">{detail}</div></details>'
         )
@@ -805,6 +918,9 @@ def _absence_body(tier: Tier, skill: str) -> str:
 
 
 def _card(tier: Tier, selected: bool) -> str:
+    # Raw for the same reason: `tier.stats` holds `<b>` around the figures.
+    # They are built in `_structural`/`_routing`/`_behavioral` out of
+    # literals and ints -- never out of a name or a message a run recorded.
     stats = "".join(f"<span>{stat}</span>" for stat in tier.stats) or (
         f"<span>{_esc(tier.detail[:120])}</span>" if tier.detail else ""
     )
@@ -916,13 +1032,24 @@ def render(skill: str, tiers: dict[str, Tier], repo: str = "") -> str:
     # The counter reads as a sentence in the header rather than as a chip of
     # its own: the three cards below say the same thing at a glance, and a
     # second verdict beside the first one only asks a reader which to believe.
-    if len(measured) == len(TIERS):
+    #
+    # "Measured" has to mean what the cards mean by it. A tier can run and
+    # still measure nothing -- routing that graded no prompt this skill owns
+    # -- and counting that one as measured put "All three tiers measured" in
+    # the header over a card reading NOT MEASURED.
+    absent = [TITLES[n].lower() for n in TIERS if not tiers[n].measured]
+    blank = [TITLES[n].lower() for n in TIERS if tiers[n].measured and tiers[n].klass == SKIP]
+    if not absent and not blank:
         tally = "All three tiers measured"
     else:
-        missing = [TITLES[n].lower() for n in TIERS if not tiers[n].measured]
+        said = []
+        if absent:
+            said.append(f"{' and '.join(absent)} absent")
+        if blank:
+            said.append(f"{' and '.join(blank)} ran but measured nothing")
         tally = (
-            f"{len(measured)} of {len(TIERS)} tiers measured, "
-            f"{' and '.join(missing)} absent"
+            f"{len(TIERS) - len(absent) - len(blank)} of {len(TIERS)} tiers measured, "
+            + ", ".join(said)
         )
 
     cards = "".join(_card(tiers[name], i == 0) for i, name in enumerate(TIERS))
@@ -978,7 +1105,7 @@ def render(skill: str, tiers: dict[str, Tier], repo: str = "") -> str:
   <section class="box" aria-label="Findings">
     <button class="box-head" aria-expanded="true" data-fold="find-body">
       <span class="caret" aria-hidden="true">&#9660;</span>
-      <h3>Findings · {len(found)}, most consequential first</h3>
+      <span class="box-title">Findings · {len(found)}, most consequential first</span>
     </button>
     <div id="find-body">
       {_findings_table(found)}
