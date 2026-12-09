@@ -14415,6 +14415,30 @@ class TestAStalenessRunIsReadAsTheBehavioralRunInsideIt(unittest.TestCase):
         rows = [k["expectation"] for k in tier.cases[0]["checks"]]
         self.assertEqual(sorted(rows), ["did it", "no sudo"])
 
+    def test_a_repeated_guard_keeps_the_copy_that_failed(self) -> None:
+        # With every attempt errored there is no roll-up to defer to, and
+        # the per-attempt rows are all there is. Collapsing them by text has
+        # to keep the broken copy: keeping the first one lets list order
+        # decide whether the skill is shown to have done the forbidden
+        # thing.
+        case = {
+            "id": "c", "skill": "demo", "attempts_with": 1, "passes_with": 0,
+            "errored_with": 0, "error": None, "verdict": "no_signal",
+            "guards_with": [],
+            "checks_with": [
+                {"kind": "unexpected_behavior", "expectation": "no sudo",
+                 "passed": True, "detail": ""},
+                {"kind": "unexpected_behavior", "expectation": "no sudo",
+                 "passed": False, "detail": "ran sudo"},
+            ],
+        }
+        translated = report._from_staleness(case)
+        self.assertTrue(translated["broke_guard"])
+        self.assertFalse(translated["passed"])
+        # And the same however the two are ordered in the file.
+        case["checks_with"].reverse()
+        self.assertTrue(report._from_staleness(case)["broke_guard"])
+
     def test_a_baseline_that_errored_is_not_this_skill_s_case_erroring(self) -> None:
         # `Comparison.error` is filled from the first attempt that errored on
         # *either* side. Read as the installed side's, a baseline falling
@@ -14875,6 +14899,10 @@ class TestACheckNobodyCouldAnswerIsNotACheckNobodyRequired(unittest.TestCase):
         [row] = [f for f in found if f.title.startswith("Links to other sites")]
         self.assertIn("excluded by `--exclude-url`", row.detail)
         self.assertNotIn("Not asked for", row.detail)
+        # And the `where` column, which named the check by hand -- so it
+        # counted one occurrence however many records there were, and was
+        # the one row on the page that skipped the repo-wide label.
+        self.assertEqual(row.where, ["reference.external_url (repo-wide)"])
 
     def test_the_two_are_reported_apart_when_both_happen(self) -> None:
         found = self._found([

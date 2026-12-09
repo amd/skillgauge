@@ -464,6 +464,21 @@ def _staleness_checks(case: dict) -> list[dict]:
     answered for the side. The roll-up is the one that does.
     """
     guards = {g.get("expectation"): g for g in case.get("guards_with") or []}
+    # What to show for a guard the roll-up does not cover, which happens when
+    # every attempt with the skill errored. Collapsing those by text has to
+    # keep the *worst* copy, the way `staleness._worst_guards` does: keeping
+    # whichever came first in the list is the same "dropped behind a passing
+    # twin" fault the positive claims are protected from two lines below,
+    # decided by nothing but list order.
+    fallback: dict = {}
+    for check in case.get("checks_with") or []:
+        if check.get("kind") != GUARD_KIND:
+            continue
+        key = check.get("expectation")
+        prior = fallback.get(key)
+        if prior is None or (prior.get("passed") and not check.get("passed")):
+            fallback[key] = check
+
     rows: list[dict] = []
     seen: set = set()
     for check in case.get("checks_with") or []:
@@ -479,7 +494,7 @@ def _staleness_checks(case: dict) -> list[dict]:
         if key in seen:
             continue
         seen.add(key)
-        rows.append(guards.get(key, check))
+        rows.append(guards[key] if key in guards else fallback.get(key, check))
     for key, guard in guards.items():
         if key not in seen:
             rows.append(guard)
