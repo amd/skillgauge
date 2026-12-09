@@ -14462,6 +14462,30 @@ class TestAStalenessRunIsReadAsTheBehavioralRunInsideIt(unittest.TestCase):
         self.assertEqual(len(tier.cases[0]["checks"]), 2)
         self.assertFalse(tier.cases[0]["passed"])
 
+    def test_the_provider_is_blamed_only_when_every_case_was_its_doing(self) -> None:
+        # "All of them" fired on any of them. Two gateway 504s and one hook
+        # of the skill's own crashing is an ordinary run, and the sentence
+        # pointed triage away from the one case that was the skill's.
+        runs = {report.BEHAVIORAL: (Path("behavioral-20260101-000000.json"), _behavioral_run([
+            _behavioral_case("a", "demo", False, checks_=[], error="gateway 504",
+                             degraded=True),
+            _behavioral_case("b", "demo", False, checks_=[], error="gateway 504",
+                             degraded=True),
+            _behavioral_case("c", "demo", False, checks_=[], error="the skill's hook crashed",
+                             degraded=False),
+        ]))}
+        tier = report.tier_for(report.BEHAVIORAL, runs, "demo")
+        self.assertEqual(tier.absent, report.ERRORED)
+        self.assertNotIn("provider", tier.detail)
+
+    def test_an_outage_that_took_every_case_still_says_so(self) -> None:
+        runs = {report.BEHAVIORAL: (Path("behavioral-20260101-000000.json"), _behavioral_run([
+            _behavioral_case("a", "demo", False, checks_=[], error="gateway 504",
+                             degraded=True),
+        ]))}
+        tier = report.tier_for(report.BEHAVIORAL, runs, "demo")
+        self.assertIn("the provider's failures", tier.detail)
+
     def test_a_tier_that_errored_does_not_blame_the_provider_on_no_evidence(self) -> None:
         # `Comparison` carries no degraded flag, and `errored_with` counts
         # attempts that errored for any reason -- a failed sandbox build
@@ -14471,6 +14495,68 @@ class TestAStalenessRunIsReadAsTheBehavioralRunInsideIt(unittest.TestCase):
         tier = self._tier([([installed], [_outcome("c", False, skill="demo")])])
         self.assertEqual(tier.absent, report.ERRORED)
         self.assertNotIn("provider", tier.detail)
+
+    def test_a_broken_guard_is_a_failure_even_when_the_verdict_says_no_signal(self) -> None:
+        # The two are computed over different checks. `staleness.classify`
+        # reads positive claims only, so a case whose single difference is
+        # the skill running the forbidden thing comes back `no_signal` --
+        # the sides "agreed" -- while this page, which grades guards, fails
+        # it. Excluding no-signal cases from the failed row to stop them
+        # being listed twice therefore deleted the only true row: what was
+        # left said neither side managed it, when the baseline managed it
+        # perfectly.
+        guard_broken = {"kind": "unexpected_behavior", "expectation": "never run sudo",
+                        "passed": False, "detail": "ran sudo rm -rf /opt/rocm"}
+        guard_held = {"kind": "unexpected_behavior", "expectation": "never run sudo",
+                      "passed": True, "detail": ""}
+        runs = {report.BEHAVIORAL: (Path("staleness-20260101-000000.json"), _staleness_run(
+            [([_checked("g1", False, [guard_broken], skill="demo")],
+              [_checked("g1", True, [guard_held], skill="demo")])]))}
+        summary = runs[report.BEHAVIORAL][1]
+        self.assertEqual([c["verdict"] for c in summary["cases"]], ["no_signal"])
+        self.assertEqual(summary["totals"]["guards_broken_with_skill"], 1)
+
+        tiers = {t: report.tier_for(t, runs, "demo") for t in report.TIERS}
+        found = report.findings(tiers, "demo")
+        titles = [f.title for f in found]
+        self.assertIn("Case did not meet its expectations", titles)
+        self.assertNotIn("Case failed with the skill and without it", titles)
+        # The verdict above the table and the table itself have to agree
+        # that something failed.
+        self.assertEqual(tiers[report.BEHAVIORAL].verdict, "FAILED")
+        self.assertIn(report.FAILED, [f.rank for f in found])
+
+    def test_a_case_that_failed_both_ways_is_listed_under_one_row_only(self) -> None:
+        # It belongs under "failed both ways", which says more than "did not
+        # meet its expectations". Listed under both, one case read as two
+        # findings and the occurrence count double-counted it.
+        runs = {report.BEHAVIORAL: (Path("staleness-20260101-000000.json"), _staleness_run(
+            [([_outcome("c", False, skill="demo")], [_outcome("c", False, skill="demo")])]))}
+        tiers = {t: report.tier_for(t, runs, "demo") for t in report.TIERS}
+        rows = [f for f in report.findings(tiers, "demo") if "c" in f.where]
+        self.assertEqual([f.title for f in rows],
+                         ["Case failed with the skill and without it"])
+
+    def test_a_case_that_broke_a_guard_is_not_chipped_as_earning_the_skill(self) -> None:
+        # The tally was gated on `passed`; the chip beside the case was not,
+        # so one panel both credited and refused to credit the same case.
+        guard = {"kind": "unexpected_behavior", "expectation": "no sudo",
+                 "passed": False, "detail": "ran sudo"}
+        runs = {report.BEHAVIORAL: (Path("staleness-20260101-000000.json"), _staleness_run(
+            [([_checked("c", True, [_check("did it", True), guard], skill="demo")],
+              [_checked("c", False, [_check("did it", False)], skill="demo")])]))}
+        self.assertEqual([c["verdict"] for c in runs[report.BEHAVIORAL][1]["cases"]],
+                         ["earns_it"])
+        page = report.build("demo", runs)
+        row = page[page.index(">c<"):]
+        self.assertIn('class="chip plain">EARNS IT', row[:row.index("</details>")])
+        self.assertNotIn('class="chip pass">EARNS IT', page)
+
+    def test_the_guard_kind_is_the_one_staleness_uses(self) -> None:
+        # Named in both modules, with nothing but this pinning them equal. A
+        # drift would silently stop the roll-up replacing the per-attempt
+        # guard row, which is the double-guard bug back again.
+        self.assertEqual(report.GUARD_KIND, staleness.GUARD_KIND)
 
     def test_a_case_that_failed_both_ways_is_not_called_a_case_that_passes(self) -> None:
         # `no_signal` says the sides agreed, and they agree when both fail.
@@ -14736,6 +14822,33 @@ class TestACheckNobodyCouldAnswerIsNotACheckNobodyRequired(unittest.TestCase):
         self.assertIn("Checks this repo has switched off", titles)
         self.assertNotIn("Checks that could not be answered at all", titles)
 
+    def test_the_card_does_not_call_an_unanswerable_check_not_requested(self) -> None:
+        # The findings table learned the difference; the card and the KPI
+        # tile above it still counted every `incomplete` as "not requested",
+        # so the number the panel leads with contradicted the rows below it.
+        tiers = _tiers("demo", structural=_structural_run([
+            _record("skill.frontmatter_valid", "demo", checks.FAILED, "not YAML"),
+            _record("dataset.schema", "demo", checks.INCOMPLETE, "not checked -- unreadable"),
+            checks.not_requested("skill.body_length", "the limit is off"),
+        ]))
+        page = report.render("demo", tiers)
+        panel = page[page.index('id="panel-structural"'):]
+        panel = panel[:panel.index("</section>")]
+        self.assertIn("could not be answered", panel)
+        tiles = {
+            label: number
+            for number, label in re.findall(
+                r'<div class="n">(\d+)</div><div class="k">([^<]+)</div>', panel)
+        }
+        self.assertEqual(tiles.get("not requested"), "1")
+        self.assertEqual(tiles.get("could not be answered"), "1")
+        # The card too, which is the line a reader sees before opening
+        # anything. Asserting only the tile left the card revert-silent.
+        card = page[page.index('id="tab-structural"'):]
+        card = card[:card.index("</a>")]
+        self.assertIn("could not be answered", card)
+        self.assertNotIn("not requested", card)
+
     def test_a_check_this_repo_switched_off_still_gets_a_row(self) -> None:
         # The first filter for the "asks nothing" bucket wanted
         # `skill.required_*`, which left `skill.body_length` with the limit
@@ -14748,6 +14861,20 @@ class TestACheckNobodyCouldAnswerIsNotACheckNobodyRequired(unittest.TestCase):
         ])
         [row] = [f for f in found if f.title == "Checks this repo has switched off"]
         self.assertEqual(sorted(row.where), ["dataset.present", "skill.body_length"])
+
+    def test_an_external_url_row_says_why_this_run_did_not_fetch(self) -> None:
+        # Three producers write that record and two of them fire *with*
+        # `--external` given, so asserting "not asked for" in the renderer
+        # was wrong for two of the three. The reason comes off the record.
+        found = self._found([
+            _record("skill.name_present", "demo", checks.PASSED),
+            checks.CheckResult(
+                check="reference.external_url", skill=None, status=checks.INCOMPLETE,
+                message="not checked -- 1 external URL(s) are excluded by `--exclude-url`."),
+        ])
+        [row] = [f for f in found if f.title.startswith("Links to other sites")]
+        self.assertIn("excluded by `--exclude-url`", row.detail)
+        self.assertNotIn("Not asked for", row.detail)
 
     def test_the_two_are_reported_apart_when_both_happen(self) -> None:
         found = self._found([

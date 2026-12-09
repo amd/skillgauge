@@ -346,11 +346,18 @@ def _structural(tier: Tier, skill: str) -> None:
     # colliding on a case id -- turns every skill's page red, and the card is
     # where a reader forms the impression that it was this skill's doing.
     repo_failed = sum(1 for r in failed if r.get("skill") is None)
-    whose = (
-        f"<b>{len(failed)}</b> failed, {repo_failed} of them the repo's"
-        if repo_failed
-        else f"<b>{len(incomplete)}</b> not requested"
-    )
+    # The same split the findings table makes, in the two places that
+    # summarise the tier. Counting every `incomplete` as "not requested"
+    # here left the card and the tile contradicting the findings below them
+    # about a check this run was asked for and could not answer.
+    unasked = [r for r in incomplete if _never_asked(r)]
+    unanswerable = [r for r in incomplete if not _never_asked(r)]
+    if repo_failed:
+        whose = f"<b>{len(failed)}</b> failed, {repo_failed} of them the repo's"
+    elif unanswerable:
+        whose = f"<b>{len(unanswerable)}</b> could not be answered"
+    else:
+        whose = f"<b>{len(unasked)}</b> not requested"
     tier.stats = [f"<b>{len(passed)}</b> of {len(tier.cases)} checks passed", whose]
     tier.kpis = [
         (
@@ -360,7 +367,8 @@ def _structural(tier: Tier, skill: str) -> None:
         ),
         (str(len(passed)), "passed", ""),
         (str(len(failed)), "failed", "bad" if failed else ""),
-        (str(len(incomplete)), "not requested", "warn" if incomplete else ""),
+        (str(len(unasked)), "not requested", "warn" if unasked else ""),
+        (str(len(unanswerable)), "could not be answered", "warn" if unanswerable else ""),
     ]
     meta = tier.summary.get("meta") or {}
     globs = ", ".join(meta.get("skill_globs") or []) or "the repo default"
@@ -515,6 +523,13 @@ def _from_staleness(case: dict) -> dict:
         # errored says nothing about whether this skill was measured.
         "error": None if attempts else (case.get("error") or "no graded attempt with the skill"),
         "verdict": case.get("verdict"),
+        # Whether the installed side did something the case forbids. Kept on
+        # the case because the verdict cannot show it: `staleness.classify`
+        # reads positive claims only, so a case whose single difference is a
+        # broken guard comes back `no_signal`.
+        "broke_guard": any(
+            c.get("kind") == GUARD_KIND and not c.get("passed") for c in checks
+        ),
         # Deliberately absent. `BehaviorOutcome.degraded` says whether the
         # provider caused the failure; `staleness.Comparison` does not carry
         # it, and `errored_with` counts attempts that errored for any reason
@@ -552,7 +567,7 @@ def _behavioral(tier: Tier, skill: str) -> None:
         degraded = sum(1 for c in known if c.get("degraded"))
         tail = (
             " All of them were the provider's failures, not the skill's."
-            if degraded and len(known) == len(cases)
+            if degraded == len(cases)
             else ""
         )
         _absent(
@@ -749,7 +764,7 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
                     "Links to other sites were not fetched",
                     " ".join(str(r.get("message") or "").strip() for r in external)
                     or "Not answered, which is not the same as answered and fine.",
-                    ["reference.external_url"],
+                    [_check_name(r) for r in external],
                 )
             )
 
@@ -832,11 +847,23 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
         # `flat` is reported on its own terms below, and is a subset of
         # these: listing it in both put the same case id under a FAILED row
         # and an UNMEASURED one, which no other bucket on this page does.
-        flat_ids = {
-            id(c)
+        # "Neither side managed it" is only true when the failure is a
+        # positive claim both sides missed. A case that failed because the
+        # skill ran the forbidden thing did not come out the same way -- the
+        # baseline may have behaved perfectly -- and belongs under the row
+        # that says it failed, whatever the verdict says.
+        flat = [
+            c
             for c in behavioral.cases
-            if c.get("verdict") == "no_signal" and not c.get("passed") and not c.get("error")
-        }
+            if c.get("verdict") == "no_signal"
+            and not c.get("passed")
+            and not c.get("error")
+            and not c.get("broke_guard")
+        ]
+        # One predicate, read twice. Written as two, the bucket and the
+        # exclusion drifted apart on the first edit and the same case was
+        # reported under both rows again.
+        flat_ids = {id(c) for c in flat}
         failed = [
             c
             for c in behavioral.cases
@@ -853,11 +880,6 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
                     [str(c.get("id") or "?") for c in failed],
                 )
             )
-        flat = [
-            c
-            for c in behavioral.cases
-            if c.get("verdict") == "no_signal" and not c.get("passed") and not c.get("error")
-        ]
         if flat:
             found.append(
                 Finding(
@@ -1041,7 +1063,8 @@ def _behavioral_body(tier: Tier, no_signal: list, earns: int, verdicts: list) ->
         checks = case.get("checks") or []
         met = sum(1 for k in checks if k.get("passed"))
         verdict = str(case.get("verdict") or "").replace("_", " ").upper()
-        chip = _chip(PASS if case.get("verdict") == "earns_it" else "plain", verdict) if verdict else ""
+        earned = case.get("verdict") == "earns_it" and case.get("passed")
+        chip = _chip(PASS if earned else "plain", verdict) if verdict else ""
         detail = "".join(
             f'<div class="check">{_glyph(bool(check.get("passed")))}<div>'
             f'<div class="check-kind">{_esc(str(check.get("kind") or "").replace("_", " "))}</div>'
@@ -1070,7 +1093,8 @@ def _behavioral_body(tier: Tier, no_signal: list, earns: int, verdicts: list) ->
         rest = len(tier.cases) - earns - len(no_signal)
         tail = (
             f" The other {rest} came out some way the comparison cannot credit the skill "
-            "for: failed both ways, failed with it and passed without, or never graded."
+            "for: failed both ways, failed with it and passed without, broke something "
+            "the case forbids, or were never graded."
             if rest > 0
             else ""
         )

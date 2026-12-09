@@ -379,9 +379,11 @@ skillgauge report --skill rocm-doctor \
 It renders and nothing else. No agent runs and no token is spent, and nothing
 a run *found* can fail it: the page reports a failure, it is not itself one, so
 a CI step that renders the artifact does not fail twice over what the grading
-step already failed on. It exits 1 only when it cannot do its own job — no runs
-to read, or a skill name it will not turn into a filename — and then it writes
-nothing at all rather than a partial set. A run from last month re-renders into the same
+step already failed on. It exits 1 only when it cannot do its own job — nothing
+to read, nothing naming a skill, one `--output` file asked to hold several
+skills, or a skill name it will not turn into a filename — and every one of
+those is settled before the first page is written, so a run that exits 1 has
+written nothing rather than a partial set. A run from last month re-renders into the same
 page it would have produced then.
 
 Which tier a file belongs to is read off the shape of its summary, not its

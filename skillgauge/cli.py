@@ -759,8 +759,10 @@ def cmd_report(args: argparse.Namespace) -> int:
     it: the page reports a failure, it is not itself one, and a CI step that
     renders the artifact should not fail twice for the reason the grading
     step already failed once. It exits 1 only when it cannot do its own job
-    -- no runs to read, or a name it will not write a file for -- and in
-    that case it writes nothing at all.
+    -- nothing to read, nothing naming a skill, one output file asked to
+    hold several skills, or a name it will not turn into a filename -- and
+    every one of those is settled before the first page is written, so a run
+    that exits 1 has written nothing at all.
     """
     root = config.active().root
     if args.run:
