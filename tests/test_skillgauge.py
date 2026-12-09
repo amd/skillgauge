@@ -14440,10 +14440,12 @@ class TestAStalenessRunIsReadAsTheBehavioralRunInsideIt(unittest.TestCase):
         self.assertTrue(report._from_staleness(case)["broke_guard"])
 
     def test_the_repeated_guard_is_counted_as_unmet_on_the_page(self) -> None:
-        # The flag is the half nobody sees. The row the fix chooses also
-        # feeds the "expectations met" tile and the evidence fold, where
-        # keeping the passing copy printed "1 of 1 expectations met" beside
-        # the detail saying it could not be graded.
+        # The flag is the half nobody sees; this is the half a reader does.
+        # Through the producer the roll-up in `guards_with` already carries
+        # the broken copy, so what this pins is that the tile and the
+        # evidence fold agree with it -- the duplicate-collapse fallback
+        # itself is pinned by the sibling test above, which builds the case
+        # with an empty roll-up because that is the only way to reach it.
         guard_ok = {"kind": "unexpected_behavior", "expectation": "no sudo",
                     "passed": True, "detail": ""}
         guard_bad = {"kind": "unexpected_behavior", "expectation": "no sudo",
@@ -15081,6 +15083,27 @@ class TestNothingARunWroteIsTrustedAsMarkup(unittest.TestCase):
         # the card says 0 rather than printing someone else's string.
         self.assertIn("<b>0</b> of its own prompts graded",
                       report.tier_for(report.ROUTING, runs, "demo").stats)
+
+    def test_the_tallies_on_the_raw_card_line_are_all_numbers(self) -> None:
+        # `expected` real, so the card takes the "N of M own prompts
+        # correct" branch and the other two tallies render. `false_fires` is
+        # the one that goes onto that raw line unconditionally, and the
+        # fixture above never reaches it.
+        summary = {
+            "meta": {"model": "opus", "skills": ["demo"]},
+            "totals": {"cases": 2, "graded": 2},
+            "per_skill": {"demo": {"expected": 2, "correct": "<img src=x onerror=alert(1)>",
+                                   "fired_when_not_expected": "<svg onload=alert(2)>",
+                                   "recall": None}},
+            "confusion": {}, "cases": [],
+        }
+        runs = {report.ROUTING: (Path("routing-20260101-000000.json"), summary)}
+        tier = report.tier_for(report.ROUTING, runs, "demo")
+        self.assertEqual(tier.stats, ["<b>0</b> of 2 own prompts correct",
+                                      "<b>0</b> false fires"])
+        page = report.build("demo", runs)
+        self.assertNotIn("<img src=x", page)
+        self.assertNotIn("<svg onload=", page)
 
     def test_a_tally_that_is_not_a_number_does_not_hide_a_finding(self) -> None:
         # `findings()` compares `expected` against 0, and a string loses

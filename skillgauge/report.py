@@ -657,10 +657,11 @@ def _never_asked(record: dict) -> bool:
 def _no_signal(case: dict) -> bool:
     """A case that came out the same way with the skill and without it.
 
-    One definition, read from both the tier and the findings. Written out
-    twice, with the reasoning attached to one copy, it is the shape that
-    already drifted once on this branch: a predicate corrected in the bucket
-    and left alone in the exclusion beside it.
+    One definition, read from both the tier and the findings, which had a
+    copy each with the reasoning attached to only one of them. Not the same
+    predicate as `flat` below, which asks the opposite about `passed` and
+    excludes a broken guard as well; that one is deliberately separate and
+    says so where it is built.
     """
     return bool(case.get("verdict") == "no_signal" and case.get("passed"))
 
@@ -669,8 +670,10 @@ def _count(value: object) -> int:
     """A tally a run recorded, as a number.
 
     The one path where a value out of the JSON is *trusted* rather than
-    escaped: these reach `tier.stats`, which `_card` renders raw so the
-    figures can carry their `<b>`. The invariant that comment states --
+    escaped. Two raw sites: `tier.stats`, which `_card` renders raw so the
+    figures can carry their `<b>`, and the sentence `_routing_body` writes
+    when recall was never measured. The kpi tile escapes its own number.
+    The invariant `_card`'s comment states --
     built out of literals and ints, never out of anything a run wrote -- was
     true of the structural and behavioral tiers, which count their own rows,
     and false of routing, which reads `per_skill` straight out of the file.
@@ -679,6 +682,13 @@ def _count(value: object) -> int:
     `findings()` compares `expected` against 0 as well, and a string loses
     that comparison silently, taking the "no prompt this skill owns was
     graded" row off the page with it.
+
+    A float is not a tally either, and is refused for the same reason. Note
+    that `harness.copilot._count` has this name and signature and answers
+    differently -- it truncates a float, because a token count may arrive as
+    one. The dicts read here carry `recall`, `precision` and `accuracy`
+    beside the tallies, and those are floats that belong in `_kpis`, which
+    escapes them; putting one through here would silently make it 0.
     """
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
