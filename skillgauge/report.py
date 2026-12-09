@@ -408,9 +408,9 @@ def _routing(tier: Tier, skill: str) -> None:
         )
         return
 
-    expected = stats.get("expected", 0)
-    correct = stats.get("correct", 0)
-    false_fires = stats.get("fired_when_not_expected", 0)
+    expected = _count(stats.get("expected"))
+    correct = _count(stats.get("correct"))
+    false_fires = _count(stats.get("fired_when_not_expected"))
     recall = stats.get("recall")
     # Expecting nothing is not passing. A skill nobody wrote a positive case
     # for scores 0/0, and reporting that as PASSED is the report telling an
@@ -442,7 +442,8 @@ def _routing(tier: Tier, skill: str) -> None:
         (str(expected), "own prompts graded", "warn" if expected == 0 else ""),
         ("n/a" if recall is None else str(recall), "recall", ""),
         (str(false_fires), "fired when not wanted", "bad" if false_fires else ""),
-        (str((tier.summary.get("totals") or {}).get("cases", 0)), "prompts in the run", ""),
+        (str(_count((tier.summary.get("totals") or {}).get("cases"))),
+         "prompts in the run", ""),
     ]
     meta = tier.summary.get("meta") or {}
     model = meta.get("model") or "unrecorded model"
@@ -599,7 +600,7 @@ def _behavioral(tier: Tier, skill: str) -> None:
     # and without it is no evidence the skill did the work.
     verdicts = [c.get("verdict") for c in cases if c.get("verdict")]
     earns = sum(1 for c in cases if c.get("verdict") == "earns_it" and c.get("passed"))
-    no_signal = [c for c in cases if c.get("verdict") == "no_signal" and c.get("passed")]
+    no_signal = [c for c in cases if _no_signal(c)]
 
     # Graded cases only, the way routing scores its own: a case the provider
     # failed measured nothing, and counting it as a failure of the skill is
@@ -651,6 +652,35 @@ def _never_asked(record: dict) -> bool:
     """Whether this record is `checks.not_requested`'s, rather than a check
     that was asked for and could not be answered."""
     return NOT_REQUESTED in str(record.get("message") or "")
+
+
+def _no_signal(case: dict) -> bool:
+    """A case that came out the same way with the skill and without it.
+
+    One definition, read from both the tier and the findings. Written out
+    twice, with the reasoning attached to one copy, it is the shape that
+    already drifted once on this branch: a predicate corrected in the bucket
+    and left alone in the exclusion beside it.
+    """
+    return bool(case.get("verdict") == "no_signal" and case.get("passed"))
+
+
+def _count(value: object) -> int:
+    """A tally a run recorded, as a number.
+
+    The one path where a value out of the JSON is *trusted* rather than
+    escaped: these reach `tier.stats`, which `_card` renders raw so the
+    figures can carry their `<b>`. The invariant that comment states --
+    built out of literals and ints, never out of anything a run wrote -- was
+    true of the structural and behavioral tiers, which count their own rows,
+    and false of routing, which reads `per_skill` straight out of the file.
+    So it is made a number here instead of being hoped to be one.
+
+    `findings()` compares `expected` against 0 as well, and a string loses
+    that comparison silently, taking the "no prompt this skill owns was
+    graded" row off the page with it.
+    """
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def _check_name(record: dict) -> str:
@@ -785,6 +815,7 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
 
     if routing.measured:
         stats = (routing.summary.get("per_skill") or {}).get(skill) or {}
+        expected_for = _count(stats.get("expected"))
         # Graded only. An errored outcome has `observed is None` exactly like
         # a prompt the skill ignored, and `routing.summarize` leaves it out of
         # `per_skill` -- so reading one as a miss puts a FAILED row under a
@@ -846,13 +877,13 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
                     [f"{c.get('id')} → {c.get('observed')}" for c in lost],
                 )
             )
-        if stats.get("expected", 0) == 0:
+        if expected_for == 0:
             found.append(
                 Finding(
                     UNMEASURED,
                     TITLES[ROUTING],
                     "No prompt this skill owns was graded",
-                    f"{(routing.summary.get('totals') or {}).get('cases', 0)} prompts ran "
+                    f"{_count((routing.summary.get('totals') or {}).get('cases'))} prompts ran "
                     "and none expected this skill, so recall is unknown rather than good.",
                     [routing.source or "the run"],
                 )
@@ -917,13 +948,11 @@ def findings(tiers: dict[str, Tier], skill: str) -> list[Finding]:
                     [str(c.get("id") or "?") for c in errored],
                 )
             )
-        # Gated on the case having passed. `no_signal` only says the two
-        # sides agreed, and they agree when both of them failed too -- for
-        # which "passes with the skill and without it" is the opposite of
-        # what happened, printed beside the row saying it failed.
-        no_signal = [
-            c for c in behavioral.cases if c.get("verdict") == "no_signal" and c.get("passed")
-        ]
+        # Gated on the case having passed, by `_no_signal`. The verdict only
+        # says the two sides agreed, and they agree when both of them failed
+        # too -- for which "passes with the skill and without it" is the
+        # opposite of what happened, printed beside the row saying it failed.
+        no_signal = [c for c in behavioral.cases if _no_signal(c)]
         if no_signal:
             found.append(
                 Finding(
@@ -1054,7 +1083,7 @@ def _routing_body(tier: Tier, skill: str, expected: int, room: list) -> str:
     if expected == 0:
         note = (
             '<p class="note warnline"><b>Recall was never measured.</b> This run graded '
-            f"{(tier.summary.get('totals') or {}).get('cases', 0)} prompts across "
+            f"{_count((tier.summary.get('totals') or {}).get('cases'))} prompts across "
             f"{len(room) or '?'} skills and none of them expected <code>{_esc(skill)}</code>. "
             "That is not a pass.</p>"
         )

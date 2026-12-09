@@ -14448,15 +14448,12 @@ class TestAStalenessRunIsReadAsTheBehavioralRunInsideIt(unittest.TestCase):
                     "passed": True, "detail": ""}
         guard_bad = {"kind": "unexpected_behavior", "expectation": "no sudo",
                      "passed": False, "detail": "ran sudo"}
-        tier = report.Tier(name=report.BEHAVIORAL, source="staleness-20260101-000000.json")
-        tier.summary = {"meta": {}, "totals": {"cases": 1, "graded": 1}, "cases": [{
-            "id": "dup", "skill": "demo", "attempts_with": 1, "passes_with": 0,
-            "errored_with": 0, "error": None, "verdict": "no_signal",
-            "guards_with": [], "checks_with": [guard_ok, guard_bad],
-        }]}
-        report._behavioral(tier, "demo")
+        tier = self._tier([([_checked("dup", False, [guard_ok, guard_bad], skill="demo")],
+                            [_checked("dup", False, [guard_ok], skill="demo")])])
         self.assertEqual([k["passed"] for k in tier.cases[0]["checks"]], [False])
-        self.assertIn("0/1", [n for n, _, _ in tier.kpis])
+        # The tile by name, not by its number: two of them read 0/1 here,
+        # so matching on the number alone did not pin the one this is about.
+        self.assertIn(("0/1", "expectations met", ""), tier.kpis)
 
     def test_a_baseline_that_errored_is_not_this_skill_s_case_erroring(self) -> None:
         # `Comparison.error` is filled from the first attempt that errored on
@@ -14943,7 +14940,7 @@ class TestACheckNobodyCouldAnswerIsNotACheckNobodyRequired(unittest.TestCase):
         table = page[page.index("Links to other sites"):]
         table = table[:table.index("</tr>")]
         self.assertEqual(table.count("reference.external_url (repo-wide)"), 1)
-        self.assertIn(">2</span>", table)
+        self.assertIn('class="bubble skip">2</span>', table)
 
     def test_the_two_are_reported_apart_when_both_happen(self) -> None:
         found = self._found([
@@ -15062,6 +15059,43 @@ class TestNothingARunWroteIsTrustedAsMarkup(unittest.TestCase):
         self.assertNotIn("<b>judge</b>", page)
         self.assertIn("&lt;b&gt;judge&lt;/b&gt;", page)
         self.assertIn("a &amp; b", page)
+
+    def test_a_tally_a_run_recorded_is_rendered_as_a_number(self) -> None:
+        # The routing card reads `per_skill` straight out of the file, and
+        # `_card` renders `tier.stats` raw so the figures can carry their
+        # `<b>`. Every other value on the page is escaped; this class is
+        # what says so, and it had nothing on the aggregate path.
+        summary = {
+            "meta": {"model": "opus", "skills": ["demo"]},
+            "totals": {"cases": "<script>alert(1)</script>", "graded": 1},
+            "per_skill": {"demo": {"expected": "<img src=x onerror=alert(1)>",
+                                   "correct": 1, "fired_when_not_expected": 0,
+                                   "recall": None}},
+            "confusion": {}, "cases": [],
+        }
+        runs = {report.ROUTING: (Path("routing-20260101-000000.json"), summary)}
+        page = report.build("demo", runs)
+        self.assertNotIn("<script>alert(1)</script>", page)
+        self.assertNotIn("<img src=x", page)
+        # Not merely escaped: a tally that is not a number is not one, and
+        # the card says 0 rather than printing someone else's string.
+        self.assertIn("<b>0</b> of its own prompts graded",
+                      report.tier_for(report.ROUTING, runs, "demo").stats)
+
+    def test_a_tally_that_is_not_a_number_does_not_hide_a_finding(self) -> None:
+        # `findings()` compares `expected` against 0, and a string loses
+        # that comparison silently, taking the row off the page.
+        summary = {
+            "meta": {"model": "opus", "skills": ["demo"]},
+            "totals": {"cases": 3, "graded": 3},
+            "per_skill": {"demo": {"expected": "nonsense", "correct": 0,
+                                   "fired_when_not_expected": 0, "recall": None}},
+            "confusion": {}, "cases": [],
+        }
+        runs = {report.ROUTING: (Path("routing-20260101-000000.json"), summary)}
+        tiers = {t: report.tier_for(t, runs, "demo") for t in report.TIERS}
+        self.assertIn("No prompt this skill owns was graded",
+                      [f.title for f in report.findings(tiers, "demo")])
 
     def test_a_check_message_is_escaped(self) -> None:
         page = report.render("demo", _tiers("demo", structural=_structural_run(
