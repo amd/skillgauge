@@ -114,6 +114,7 @@ You may also choose to customize or even disable some tests if you prefer it. Se
 | `skillgauge select` | The CI plan for a change, as JSON. |
 | `skillgauge list-skills` | The skills that have a dataset, as JSON. |
 | `skillgauge template` | The dataset template a new skill starts from. |
+| `skillgauge report` | Those runs as one HTML page per skill, rendered from the JSON. |
 
 `--help` on any of them is the reference. Reports go to stdout as markdown, to
 `$GITHUB_STEP_SUMMARY` under Actions, and to JSON under `.skillgauge/runs/` in
