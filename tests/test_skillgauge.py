@@ -6573,6 +6573,58 @@ class TestTheWallClockStopsInTimeForCleanup(unittest.TestCase):
             self.assertEqual(cli._fail_if_expired(), 1)
         self.assertIn("exceeded --timeout", err.getvalue())
 
+    def _write_report_under(self, elapsed_s: float, limit_s: float):
+        bound = deadline.Deadline(
+            limit_s, command="behavioral", start=time.perf_counter() - elapsed_s
+        )
+        previous = deadline.use(bound)
+        self.addCleanup(deadline.use, previous)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        args = argparse.Namespace(output=str(Path(tmp.name) / "r.json"), summary="")
+        summary: dict = {}
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            cli._write_report(summary, "report body", args, "behavioral")
+        return summary, out.getvalue(), err.getvalue()
+
+    def test_the_report_states_elapsed_time_against_the_budget(self) -> None:
+        summary, out, err = self._write_report_under(450.0, 900.0)
+        self.assertIn("Timeout budget: 450s / 900s (50%)", out)
+        self.assertEqual(summary["timeout_budget"]["limit_s"], 900.0)
+        self.assertEqual(err, "")
+
+    def test_a_run_near_its_budget_warns(self) -> None:
+        _, out, err = self._write_report_under(670.0, 900.0)
+        self.assertIn("(74%)", out)
+        self.assertEqual(err, "")
+        _, _, err = self._write_report_under(690.0, 900.0)
+        self.assertIn("warning: Timeout budget: 690s / 900s (76%)", err)
+
+    def test_the_percentage_never_reads_75_without_the_warning(self) -> None:
+        _, out, err = self._write_report_under(674.6, 900.0)
+        self.assertIn("674s / 900s (74%)", out)
+        self.assertEqual(err, "")
+
+    def test_a_zero_timeout_adds_no_budget_line_or_warning(self) -> None:
+        summary, out, err = self._write_report_under(5000.0, 0.0)
+        self.assertNotIn("Timeout budget", out)
+        self.assertNotIn("timeout_budget", summary)
+        self.assertEqual(err, "")
+
+    def test_no_budget_line_without_a_timeout(self) -> None:
+        previous = deadline.use(None)
+        self.addCleanup(deadline.use, previous)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        args = argparse.Namespace(output=str(Path(tmp.name) / "r.json"), summary="")
+        summary: dict = {}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli._write_report(summary, "report body", args, "behavioral")
+        self.assertNotIn("Timeout budget", out.getvalue())
+        self.assertNotIn("timeout_budget", summary)
+
     def test_no_new_skill_starts_after_a_stop(self) -> None:
         # The reserve is for cleanup. The next skill's task would spend it and
         # meet the hard kill, which loses the report too.

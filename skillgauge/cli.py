@@ -221,7 +221,27 @@ def _selected_skills(names: str) -> list[str]:
     return wanted
 
 
+def _budget_note() -> tuple[str, dict, bool] | None:
+    """Elapsed time against ``--timeout``: the report line, its JSON form, and
+    whether the run is close enough to the cap to warn."""
+    bound = deadline.active()
+    if bound is None or bound.seconds <= 0:
+        return None
+    elapsed = bound.elapsed()
+    fraction = elapsed / bound.seconds
+    # Floored, not rounded: a rounded 75% would print for a run that sits just
+    # under the warning threshold and did not warn.
+    note = f"Timeout budget: {int(elapsed)}s / {bound.seconds:g}s ({int(fraction * 100)}%)"
+    record = {"elapsed_s": round(elapsed, 1), "limit_s": bound.seconds}
+    return note, record, fraction >= deadline.BUDGET_WARN_FRACTION
+
+
 def _write_report(summary: dict, report: str, args: argparse.Namespace, label: str) -> Path:
+    budget = _budget_note()
+    if budget is not None:
+        note, record, near_cap = budget
+        summary["timeout_budget"] = record
+        report = f"{report.rstrip()}\n\n{note}\n"
     if args.output:
         output = Path(args.output)
     else:
@@ -234,6 +254,12 @@ def _write_report(summary: dict, report: str, args: argparse.Namespace, label: s
     print()
     print(report)
     print(f"[evals] JSON report: {output}")
+    if budget is not None and near_cap:
+        print(
+            f"warning: {note}; a run this close to --timeout fails as soon as "
+            "the suite grows. Raise --timeout or trim the suite.",
+            file=sys.stderr,
+        )
 
     summary_path = args.summary or os.environ.get("GITHUB_STEP_SUMMARY", "")
     if summary_path:
