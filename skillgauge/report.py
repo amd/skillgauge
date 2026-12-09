@@ -468,7 +468,7 @@ def _staleness_checks(case: dict) -> list[dict]:
     # every attempt with the skill errored. Collapsing those by text has to
     # keep the *worst* copy, the way `staleness._worst_guards` does: keeping
     # whichever came first in the list is the same "dropped behind a passing
-    # twin" fault the positive claims are protected from two lines below,
+    # twin" fault the positive claims are protected from below,
     # decided by nothing but list order.
     fallback: dict = {}
     for check in case.get("checks_with") or []:
@@ -494,7 +494,7 @@ def _staleness_checks(case: dict) -> list[dict]:
         if key in seen:
             continue
         seen.add(key)
-        rows.append(guards[key] if key in guards else fallback.get(key, check))
+        rows.append(guards[key] if key in guards else fallback[key])
     for key, guard in guards.items():
         if key not in seen:
             rows.append(guard)
@@ -1161,7 +1161,7 @@ def _card(tier: Tier, selected: bool) -> str:
 def _findings_table(found: list[Finding]) -> str:
     rows = []
     for finding in found:
-        where = "".join(f"<span>{_esc(w)}</span>" for w in finding.where)
+        where = "".join(f"<span>{_esc(w)}</span>" for w in dict.fromkeys(finding.where))
         rows.append(
             f'<tr><td class="c-title">{_esc(finding.title)}'
             f'<span class="sub">{_esc(finding.detail)}</span></td>'

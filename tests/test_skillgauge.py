@@ -14439,6 +14439,25 @@ class TestAStalenessRunIsReadAsTheBehavioralRunInsideIt(unittest.TestCase):
         case["checks_with"].reverse()
         self.assertTrue(report._from_staleness(case)["broke_guard"])
 
+    def test_the_repeated_guard_is_counted_as_unmet_on_the_page(self) -> None:
+        # The flag is the half nobody sees. The row the fix chooses also
+        # feeds the "expectations met" tile and the evidence fold, where
+        # keeping the passing copy printed "1 of 1 expectations met" beside
+        # the detail saying it could not be graded.
+        guard_ok = {"kind": "unexpected_behavior", "expectation": "no sudo",
+                    "passed": True, "detail": ""}
+        guard_bad = {"kind": "unexpected_behavior", "expectation": "no sudo",
+                     "passed": False, "detail": "ran sudo"}
+        tier = report.Tier(name=report.BEHAVIORAL, source="staleness-20260101-000000.json")
+        tier.summary = {"meta": {}, "totals": {"cases": 1, "graded": 1}, "cases": [{
+            "id": "dup", "skill": "demo", "attempts_with": 1, "passes_with": 0,
+            "errored_with": 0, "error": None, "verdict": "no_signal",
+            "guards_with": [], "checks_with": [guard_ok, guard_bad],
+        }]}
+        report._behavioral(tier, "demo")
+        self.assertEqual([k["passed"] for k in tier.cases[0]["checks"]], [False])
+        self.assertIn("0/1", [n for n, _, _ in tier.kpis])
+
     def test_a_baseline_that_errored_is_not_this_skill_s_case_erroring(self) -> None:
         # `Comparison.error` is filled from the first attempt that errored on
         # *either* side. Read as the installed side's, a baseline falling
@@ -14890,19 +14909,41 @@ class TestACheckNobodyCouldAnswerIsNotACheckNobodyRequired(unittest.TestCase):
         # Three producers write that record and two of them fire *with*
         # `--external` given, so asserting "not asked for" in the renderer
         # was wrong for two of the three. The reason comes off the record.
+        # Two records, because both of these fire *with* `--external` given
+        # and a run can carry them together. One of them pinned the label
+        # and left the count, which is the half the old hardcoded `where`
+        # got wrong, asserting nothing.
         found = self._found([
             _record("skill.name_present", "demo", checks.PASSED),
             checks.CheckResult(
                 check="reference.external_url", skill=None, status=checks.INCOMPLETE,
                 message="not checked -- 1 external URL(s) are excluded by `--exclude-url`."),
+            checks.CheckResult(
+                check="reference.external_url", skill=None, status=checks.INCOMPLETE,
+                message="not checked -- 1 markdown file(s) would not open."),
         ])
         [row] = [f for f in found if f.title.startswith("Links to other sites")]
         self.assertIn("excluded by `--exclude-url`", row.detail)
+        self.assertIn("would not open", row.detail)
         self.assertNotIn("Not asked for", row.detail)
-        # And the `where` column, which named the check by hand -- so it
-        # counted one occurrence however many records there were, and was
-        # the one row on the page that skipped the repo-wide label.
-        self.assertEqual(row.where, ["reference.external_url (repo-wide)"])
+        self.assertEqual(row.where, ["reference.external_url (repo-wide)"] * 2)
+        self.assertEqual(row.count, 2)
+
+    def test_a_check_named_twice_is_counted_twice_and_shown_once(self) -> None:
+        # The occurrence count is the number of records; the column is a
+        # list of what to go and look at. Printing the same id twice gave a
+        # reader two rows to tell apart and no way to do it.
+        page = report.render("demo", _tiers("demo", structural=_structural_run([
+            _record("skill.name_present", "demo", checks.PASSED),
+            checks.CheckResult(check="reference.external_url", skill=None,
+                               status=checks.INCOMPLETE, message="not checked -- excluded."),
+            checks.CheckResult(check="reference.external_url", skill=None,
+                               status=checks.INCOMPLETE, message="not checked -- unreadable."),
+        ])))
+        table = page[page.index("Links to other sites"):]
+        table = table[:table.index("</tr>")]
+        self.assertEqual(table.count("reference.external_url (repo-wide)"), 1)
+        self.assertIn(">2</span>", table)
 
     def test_the_two_are_reported_apart_when_both_happen(self) -> None:
         found = self._found([
