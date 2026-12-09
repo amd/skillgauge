@@ -121,6 +121,8 @@ the repo under test — worth adding to `.gitignore`.
 
 ## Docs
 
+* [docs/checklist.md](https://github.com/amd/skillgauge/blob/main/docs/checklist.md): every requirement, as a list to tick
+  through.
 * [docs/authoring-evals.md](https://github.com/amd/skillgauge/blob/main/docs/authoring-evals.md): writing a skill's tests.
 * [docs/usage.md](https://github.com/amd/skillgauge/blob/main/docs/usage.md): every flag, every workflow input, and what
   each check actually asserts.
