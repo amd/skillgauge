@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/ruff-action@v3
         with:
-          args: check --select F401,F841 skillscope tests tools
+          args: check --select F401,F841 skillgauge tests tools
 
   unit:
     name: Unit tests (${{ matrix.os }}, Python ${{ matrix.python }})
@@ -53,7 +53,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ["3.10", "3.12"]
+        python: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
 
@@ -86,13 +86,14 @@ jobs:
         with:
           python-version: "3.12"
           # inspect-ai pulls in the order of eighty packages, so the download
-          # is most of this step. Keyed on pyproject, which is where the extra
-          # is declared and the only thing that changes what gets installed.
+          # is most of this step. Keyed on pyproject, which is where the
+          # dependencies are declared and the only thing that changes what
+          # gets installed.
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      - name: Install with the inspect extra
-        run: python -m pip install --upgrade pip && python -m pip install ".[inspect]"
+      - name: Install
+        run: python -m pip install --upgrade pip && python -m pip install .
 
       # The case seeds a file and expects that same file. Nothing an agent
       # does can satisfy it and nothing an agent does can break it, so what
@@ -124,6 +125,40 @@ jobs:
             ]
           }
           EOF
+          # A skill that declares a prerequisite: `install` builds a file that
+          # `check` then finds through the env the agent is handed.
+          mkdir -p fixture/prereq-skill/evals
+          cat > fixture/prereq-skill/SKILL.md <<'EOF'
+          ---
+          name: prereq-skill
+          description: Needs a tool its container does not ship, for a test that provides it.
+          ---
+          EOF
+          # Below evals/, so the copy has to create the directory too.
+          mkdir -p fixture/prereq-skill/evals/tools
+          cat > fixture/prereq-skill/evals/tools/install.sh <<'EOF'
+          echo built > "$SKILL_CACHE_DIR/tool.txt"
+          EOF
+          cat > fixture/prereq-skill/evals/machine.yml <<'EOF'
+          prerequisites:
+            - name: tool
+              check: [sh, -c, 'test -f "${PREREQ_TOOL:-/nonexistent}"']
+              install: [sh, tools/install.sh]
+              env:
+                PREREQ_TOOL: "${SKILL_CACHE_DIR}/tool.txt"
+          EOF
+          cat > fixture/prereq-skill/evals/evals.json <<'EOF'
+          {
+            "evaluations": [
+              {"id": "prereq-a", "skill_should_trigger": true, "prompt": "use the tool",
+               "files_exist": ["prerequisites-ok.txt"]},
+              {"id": "prereq-b", "skill_should_trigger": true, "prompt": "another way to ask"},
+              {"id": "prereq-c", "skill_should_trigger": true, "prompt": "a third phrasing"},
+              {"id": "prereq-d", "skill_should_trigger": false, "prompt": "something adjacent"},
+              {"id": "prereq-e", "skill_should_trigger": false, "prompt": "something else entirely"}
+            ]
+          }
+          EOF
 
       # No key, no model, no agent: a stub solver stands in for the agent so
       # only the machinery beneath it can pass the case. That is what makes
@@ -137,6 +172,16 @@ jobs:
         run: >
           python tools/sandbox_smoketest.py fixture --skill demo-skill
           --expect-sandbox ${{ matrix.os == 'windows-latest' && 'local' || 'docker' }}
+
+      # The `claude-code` leg's prerequisite step in a real container: the
+      # checks, the install, the copied script and its removal, and the env
+      # reaching the agent factory. Linux only, because only a container has a
+      # guest for those to happen in.
+      - name: Provide a skill's prerequisites in the container
+        if: matrix.os == 'ubuntu-latest'
+        run: >
+          python tools/sandbox_smoketest.py fixture --skill prereq-skill
+          --expect-sandbox docker --prerequisites
 
   action:
     name: Action against a throwaway repo
@@ -167,7 +212,7 @@ jobs:
 
           ## Owner
 
-          The skillscope selftest.
+          The skillgauge selftest.
 
           ## License
 
@@ -214,7 +259,7 @@ jobs:
           declared = re.search(r'(?m)^version\s*=\s*"([^"]+)"', pyproject).group(1)
           reported = os.environ["REPORTED"]
           assert reported == declared, f"ran {reported!r}, but this checkout is {declared!r}"
-          print(f"skillscope {reported}, from this checkout.")
+          print(f"skillgauge {reported}, from this checkout.")
 
       # This repo has no skills, so what is left is its own prose -- which is
       # exactly the half a harness for checking references should not be
