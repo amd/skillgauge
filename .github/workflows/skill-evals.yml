@@ -681,7 +681,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: behavioral-report-${{ matrix.skill }}-${{ matrix.os }}
-          path: .skillscope/
+          path: .skillgauge/
           include-hidden-files: true
           if-no-files-found: warn
 
@@ -751,7 +751,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: behavioral-report-${{ matrix.skill }}-${{ matrix.os }}-${{ matrix.environment }}
-          path: .skillscope/
+          path: .skillgauge/
           include-hidden-files: true
           if-no-files-found: warn
 
