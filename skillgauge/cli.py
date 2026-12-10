@@ -218,7 +218,11 @@ def _selected_skills(names: str) -> list[str]:
             f"error: no eval dataset for {', '.join(unknown)}. Expected "
             f"<skill>/{datasets.DATASET_RELPATH.as_posix()}."
         )
-    return wanted
+    # Each name once, in the order given. `--skill demo,demo` otherwise
+    # loads every one of that skill's cases twice and pays for both, and
+    # the run reports a case it attempted twice as a case it attempted
+    # once per name.
+    return list(dict.fromkeys(wanted))
 
 
 def _write_report(summary: dict, report: str, args: argparse.Namespace, label: str) -> Path:
@@ -1001,6 +1005,10 @@ def cmd_behavioral(args: argparse.Namespace) -> int:
         outcomes,
         {
             "model": args.model,
+            # Recorded the way `staleness` records its own, so a reader of
+            # the artifact is told what was asked for instead of inferring
+            # it from the shape of the outcomes.
+            "attempts": args.attempts,
             **_leg_meta(args),
             "effort": args.effort,
             "skills": skills,
@@ -1011,11 +1019,24 @@ def cmd_behavioral(args: argparse.Namespace) -> int:
             **usage.snapshot().as_meta(),
             **_sandbox_meta(args),
         },
+        repeated=args.attempts > 1,
     )
     _write_report(summary, behavior.render_markdown(summary), args, "behavioral")
     if (code := _fail_if_expired()) is not None:
         return code
     totals = summary["totals"]
+    if totals["attempts"] and totals["errors"] == totals["attempts"]:
+        # Not a threshold question, so not covered by the scope limit above.
+        # `routing_gate` draws the same line and says why: a run where
+        # nothing was graded has not measured the skill, whatever the bar
+        # is, and a green exit on it is the report of a run that never
+        # happened.
+        print(
+            f"[behavioral] every one of {totals['attempts']} attempt(s) errored, so "
+            "nothing was measured.",
+            file=sys.stderr,
+        )
+        return 1
     if "passed" not in totals:
         # A repeated run. `summarize` leaves `passed` out of a run that
         # attempted a case more than once, and the gate goes with it rather

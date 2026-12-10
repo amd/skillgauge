@@ -317,9 +317,15 @@ unchanged, and `--attempts 1` is the default.
 
 The run record keeps `cases` and `attempts` apart for the same reason. One case
 run three times is one case, and counting the attempts as cases is how a
-repeated run would read as a larger suite that mostly passed. On a repeated run
-the `passed` total is absent rather than computed, so nothing downstream can
-read a verdict off a run that did not reach one.
+repeated run would read as a larger suite that mostly passed. When `--attempts`
+is above 1 the `passed` total is absent rather than computed, so nothing
+downstream can read a verdict off a run that was not asked for one. `meta`
+records the number asked for, so a reader of the artifact is told rather than
+left to infer it.
+
+A repeated run still fails if every attempt errored. That is not a threshold
+question: a run that graded nothing has measured nothing, whatever the bar
+would have been.
 
 Two costs worth knowing before raising it. Wall clock multiplies by `N`, and
 behavioral cases still run one at a time, so three attempts over a suite that

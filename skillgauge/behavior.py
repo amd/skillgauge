@@ -82,57 +82,66 @@ def expand(text: str, ctx: dict) -> str:
 
 
 
-def _single(outcomes: list[BehaviorOutcome]) -> bool:
-    """Whether every case here was attempted exactly once.
-
-    The question `passed` is only answerable on. One attempt per case is one
-    sample, and a sample either met the case's claims or did not. Several
-    attempts raise a question this run does not answer -- is two of three a
-    pass? -- so the number is reported and the verdict is left out rather
-    than decided by whichever comparison happens to be in the caller.
-    """
-    seen: set = set()
-    for outcome in outcomes:
-        key = (outcome.skill, outcome.id)
-        if key in seen:
-            return False
-        seen.add(key)
-    return True
-
-
-def summarize(outcomes: list[BehaviorOutcome], meta: dict) -> dict:
+def summarize(outcomes: list[BehaviorOutcome], meta: dict, *, repeated: bool = False) -> dict:
     """What a behavioral run leaves behind.
 
     `cases` counts the cases; `attempts` counts the runs of them. They are
     equal unless `--attempts` asked for repeats, and keeping them apart is
     the point of this shape: counting one case run three times as three
     cases is how a repeated run reads as a bigger suite that mostly passed.
+
+    `repeated` is the caller's `--attempts`, passed in rather than guessed
+    at from the outcomes. Inferring it from a duplicate case id read a
+    *single* run as a repeated one whenever anything put a case in the list
+    twice -- `--skill demo,demo` loads every case once per name -- and
+    withdrew the pass/fail verdict from a run that had reached one. It also
+    read a repeated run that collapsed before it ran as a single one, since
+    the error paths emit one outcome per case whatever was asked for. The
+    flag is a fact the caller holds; this was a proxy for it, wrong in both
+    directions.
     """
-    single = _single(outcomes)
+    rows: dict[tuple, dict] = {}
+    for outcome in outcomes:
+        # Keyed by skill and id together. Ids are repo-wide unique and a gate
+        # enforces it, but that is a different module enforcing it for a
+        # different reason, and two skills sharing an id would otherwise
+        # collapse into one row crediting both to whichever came first.
+        row = rows.setdefault(
+            (outcome.skill, outcome.id),
+            {"id": outcome.id, "skill": outcome.skill, "attempts": 0, "passed": 0,
+             "errors": 0},
+        )
+        row["attempts"] += 1
+        row["passed"] += 1 if outcome.passed else 0
+        row["errors"] += 1 if outcome.error else 0
+    per_case = list(rows.values())
+
+    def _settled(subset: list[dict]) -> int:
+        """Cases whose every attempt passed.
+
+        The verdict only exists on a run of one attempt per case, where this
+        is "the case passed" and nothing more. It is written as "all of
+        them" rather than "the one of them" so that a list which somehow
+        holds a case twice -- a caller naming a skill twice, an error path
+        emitting a duplicate -- is read conservatively instead of counting a
+        failure as a pass. Comparing a count of passing *outcomes* against a
+        count of distinct *cases* was how a failing suite reached exit 0.
+        """
+        return sum(1 for r in subset if r["attempts"] and r["passed"] == r["attempts"])
+
     per_skill: dict[str, dict] = {}
     for skill in sorted({o.skill for o in outcomes}):
         subset = [o for o in outcomes if o.skill == skill]
+        mine = [r for r in per_case if r["skill"] == skill]
         per_skill[skill] = {
-            "cases": len({o.id for o in subset}),
+            "cases": len(mine),
             "attempts": len(subset),
             "attempts_passed": sum(1 for o in subset if o.passed),
             "checks": sum(len(o.checks) for o in subset),
             "checks_passed": sum(1 for o in subset for c in o.checks if c["passed"]),
         }
-        if single:
-            per_skill[skill]["passed"] = sum(1 for o in subset if o.passed)
-
-    # One row per case, in the order the cases were first attempted, saying
-    # how many of its attempts passed. This is the whole of what repeats
-    # report: a count, with nothing concluded from it.
-    per_case: dict[str, dict] = {}
-    for outcome in outcomes:
-        row = per_case.setdefault(
-            outcome.id, {"skill": outcome.skill, "attempts": 0, "passed": 0, "errors": 0}
-        )
-        row["attempts"] += 1
-        row["passed"] += 1 if outcome.passed else 0
-        row["errors"] += 1 if outcome.error else 0
+        if not repeated:
+            per_skill[skill]["passed"] = _settled(mine)
 
     totals = {
         "cases": len(per_case),
@@ -145,12 +154,12 @@ def summarize(outcomes: list[BehaviorOutcome], meta: dict) -> dict:
         # with these in it has not measured the skills it names.
         "degraded": sum(1 for o in outcomes if o.degraded),
     }
-    if single:
+    if not repeated:
         # Kept where it has always been, and meaning what it has always
         # meant, so a run without repeats reports exactly as it did before
         # they existed -- and so nothing downstream can read a verdict off a
         # run that did not reach one.
-        totals["passed"] = sum(1 for o in outcomes if o.passed)
+        totals["passed"] = _settled(per_case)
 
     return {
         "meta": meta,
@@ -159,8 +168,6 @@ def summarize(outcomes: list[BehaviorOutcome], meta: dict) -> dict:
         "per_case": per_case,
         "cases": [asdict(o) for o in outcomes],
     }
-
-
 
 
 def _isolation_note(meta: dict) -> str:
@@ -220,9 +227,9 @@ def render_markdown(summary: dict) -> str:
             "| Case | Skill | Attempts | Passed | Errored |",
             "| --- | --- | --- | --- | --- |",
         ]
-        for case_id, row in summary["per_case"].items():
+        for row in summary["per_case"]:
             lines.append(
-                f"| `{case_id}` | `{row['skill']}` | {row['attempts']} | "
+                f"| `{row['id']}` | `{row['skill']}` | {row['attempts']} | "
                 f"{row['passed']} | {row['errors']} |"
             )
         lines += ["", "| Skill | Cases | Attempts | Passed | Expectations | Met |",
@@ -247,17 +254,25 @@ def render_markdown(summary: dict) -> str:
     if not failures:
         lines.append("None. Every behavioral case met every expectation.")
     else:
-        lines += ["| Case | Kind | Expectation | Detail |", "| --- | --- | --- | --- |"]
+        # The attempt number only on a repeated run. Without it three samples
+        # of one case render as three byte-identical rows, which reads as a
+        # bug in the table rather than as three runs of the same case.
+        head = "| Case | Attempt | Kind | Expectation | Detail |" if repeated else (
+            "| Case | Kind | Expectation | Detail |")
+        rule = "| --- | --- | --- | --- | --- |" if repeated else "| --- | --- | --- | --- |"
+        lines += [head, rule]
         for case in failures:
+            nth = f" {case['attempt']} |" if repeated else ""
             if case["error"]:
                 detail = case["error"].replace("|", "\\|").replace("\n", " ")
-                lines.append(f"| `{case['id']}` | error | (run failed) | {detail[:160]} |")
+                lines.append(f"| `{case['id']}` |{nth} error | (run failed) | {detail[:160]} |")
             for check in case["checks"]:
                 if check["passed"]:
                     continue
                 expectation = check["expectation"].replace("|", "\\|")
                 detail = (check["detail"] or "").replace("|", "\\|").replace("\n", " ")
                 lines.append(
-                    f"| `{case['id']}` | {check['kind']} | {expectation[:120]} | {detail[:160]} |"
+                    f"| `{case['id']}` |{nth} {check['kind']} | {expectation[:120]} | "
+                    f"{detail[:160]} |"
                 )
     return "\n".join(lines) + "\n"
