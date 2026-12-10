@@ -82,29 +82,81 @@ def expand(text: str, ctx: dict) -> str:
 
 
 
+def _single(outcomes: list[BehaviorOutcome]) -> bool:
+    """Whether every case here was attempted exactly once.
+
+    The question `passed` is only answerable on. One attempt per case is one
+    sample, and a sample either met the case's claims or did not. Several
+    attempts raise a question this run does not answer -- is two of three a
+    pass? -- so the number is reported and the verdict is left out rather
+    than decided by whichever comparison happens to be in the caller.
+    """
+    seen: set = set()
+    for outcome in outcomes:
+        key = (outcome.skill, outcome.id)
+        if key in seen:
+            return False
+        seen.add(key)
+    return True
+
+
 def summarize(outcomes: list[BehaviorOutcome], meta: dict) -> dict:
+    """What a behavioral run leaves behind.
+
+    `cases` counts the cases; `attempts` counts the runs of them. They are
+    equal unless `--attempts` asked for repeats, and keeping them apart is
+    the point of this shape: counting one case run three times as three
+    cases is how a repeated run reads as a bigger suite that mostly passed.
+    """
+    single = _single(outcomes)
     per_skill: dict[str, dict] = {}
     for skill in sorted({o.skill for o in outcomes}):
         subset = [o for o in outcomes if o.skill == skill]
         per_skill[skill] = {
-            "cases": len(subset),
-            "passed": sum(1 for o in subset if o.passed),
+            "cases": len({o.id for o in subset}),
+            "attempts": len(subset),
+            "attempts_passed": sum(1 for o in subset if o.passed),
             "checks": sum(len(o.checks) for o in subset),
             "checks_passed": sum(1 for o in subset for c in o.checks if c["passed"]),
         }
+        if single:
+            per_skill[skill]["passed"] = sum(1 for o in subset if o.passed)
+
+    # One row per case, in the order the cases were first attempted, saying
+    # how many of its attempts passed. This is the whole of what repeats
+    # report: a count, with nothing concluded from it.
+    per_case: dict[str, dict] = {}
+    for outcome in outcomes:
+        row = per_case.setdefault(
+            outcome.id, {"skill": outcome.skill, "attempts": 0, "passed": 0, "errors": 0}
+        )
+        row["attempts"] += 1
+        row["passed"] += 1 if outcome.passed else 0
+        row["errors"] += 1 if outcome.error else 0
+
+    totals = {
+        "cases": len(per_case),
+        "attempts": len(outcomes),
+        "attempts_passed": sum(1 for o in outcomes if o.passed),
+        "checks": sum(len(o.checks) for o in outcomes),
+        "checks_passed": sum(1 for o in outcomes for c in o.checks if c["passed"]),
+        "errors": sum(1 for o in outcomes if o.error),
+        # Of those errors, the ones the provider caused. A behavioral run
+        # with these in it has not measured the skills it names.
+        "degraded": sum(1 for o in outcomes if o.degraded),
+    }
+    if single:
+        # Kept where it has always been, and meaning what it has always
+        # meant, so a run without repeats reports exactly as it did before
+        # they existed -- and so nothing downstream can read a verdict off a
+        # run that did not reach one.
+        totals["passed"] = sum(1 for o in outcomes if o.passed)
+
     return {
         "meta": meta,
-        "totals": {
-            "cases": len(outcomes),
-            "passed": sum(1 for o in outcomes if o.passed),
-            "checks": sum(len(o.checks) for o in outcomes),
-            "checks_passed": sum(1 for o in outcomes for c in o.checks if c["passed"]),
-            "errors": sum(1 for o in outcomes if o.error),
-            # Of those errors, the ones the provider caused. A behavioral run
-            # with these in it has not measured the skills it names.
-            "degraded": sum(1 for o in outcomes if o.degraded),
-        },
+        "totals": totals,
         "per_skill": per_skill,
+        "per_case": per_case,
         "cases": [asdict(o) for o in outcomes],
     }
 
@@ -133,23 +185,62 @@ def _isolation_note(meta: dict) -> str:
 def render_markdown(summary: dict) -> str:
     totals = summary["totals"]
     meta = summary["meta"]
+    repeated = "passed" not in totals
+    if repeated:
+        # No headline verdict, because this run did not reach one. The
+        # sentence says what was run and what came back, and the table
+        # below says it case by case.
+        headline = (
+            f"**{totals['attempts_passed']}/{totals['attempts']} attempts passed** "
+            f"across {totals['cases']} case(s) "
+            f"({totals['checks_passed']}/{totals['checks']} individual expectations) "
+            f"on `{meta['model']}` (effort `{meta['effort']}`)."
+        )
+    else:
+        headline = (
+            f"**{totals['passed']}/{totals['cases']} cases passed** "
+            f"({totals['checks_passed']}/{totals['checks']} individual expectations) "
+            f"on `{meta['model']}` (effort `{meta['effort']}`)."
+        )
     lines = [
         "## Skill behavioral",
         "",
-        f"**{totals['passed']}/{totals['cases']} cases passed** "
-        f"({totals['checks_passed']}/{totals['checks']} individual expectations) "
-        f"on `{meta['model']}` (effort `{meta['effort']}`).",
+        headline,
         "",
         _isolation_note(meta),
         "",
-        "| Skill | Cases | Passed | Expectations | Met |",
-        "| --- | --- | --- | --- | --- |",
     ]
-    for skill, stats in summary["per_skill"].items():
-        lines.append(
-            f"| `{skill}` | {stats['cases']} | {stats['passed']} | "
-            f"{stats['checks']} | {stats['checks_passed']} |"
-        )
+    if repeated:
+        lines += [
+            "Each case was run more than once. How many of its attempts passed is "
+            "reported below and nothing is concluded from it: this command does not "
+            "decide whether two of three is a pass, and does not gate on a repeated "
+            "run.",
+            "",
+            "| Case | Skill | Attempts | Passed | Errored |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for case_id, row in summary["per_case"].items():
+            lines.append(
+                f"| `{case_id}` | `{row['skill']}` | {row['attempts']} | "
+                f"{row['passed']} | {row['errors']} |"
+            )
+        lines += ["", "| Skill | Cases | Attempts | Passed | Expectations | Met |",
+                  "| --- | --- | --- | --- | --- | --- |"]
+        for skill, stats in summary["per_skill"].items():
+            lines.append(
+                f"| `{skill}` | {stats['cases']} | {stats['attempts']} | "
+                f"{stats['attempts_passed']} | {stats['checks']} | "
+                f"{stats['checks_passed']} |"
+            )
+    else:
+        lines += ["| Skill | Cases | Passed | Expectations | Met |",
+                  "| --- | --- | --- | --- | --- |"]
+        for skill, stats in summary["per_skill"].items():
+            lines.append(
+                f"| `{skill}` | {stats['cases']} | {stats['passed']} | "
+                f"{stats['checks']} | {stats['checks_passed']} |"
+            )
 
     failures = [c for c in summary["cases"] if not c["passed"]]
     lines += ["", "### Unmet expectations", ""]

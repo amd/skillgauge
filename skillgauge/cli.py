@@ -976,6 +976,11 @@ def _run_behavioral(
 
 
 def cmd_behavioral(args: argparse.Namespace) -> int:
+    if args.attempts < 1:
+        raise SystemExit(
+            f"error: --attempts {args.attempts} would run nothing. One attempt "
+            "per case is the minimum, and is the default."
+        )
     skills = _prepare_graded_run(args)
     started = time.time()
 
@@ -1010,7 +1015,21 @@ def cmd_behavioral(args: argparse.Namespace) -> int:
     _write_report(summary, behavior.render_markdown(summary), args, "behavioral")
     if (code := _fail_if_expired()) is not None:
         return code
-    if summary["totals"]["passed"] != summary["totals"]["cases"]:
+    totals = summary["totals"]
+    if "passed" not in totals:
+        # A repeated run. `summarize` leaves `passed` out of a run that
+        # attempted a case more than once, and the gate goes with it rather
+        # than being quietly decided here: comparing attempts passed against
+        # cases would make every attempt of every case have to pass, which
+        # is a rule nobody chose.
+        print(
+            f"[behavioral] {totals['attempts_passed']}/{totals['attempts']} attempts "
+            f"passed across {totals['cases']} case(s). A repeated run reports counts "
+            "and does not gate; run without --attempts for a pass or fail.",
+            flush=True,
+        )
+        return 0
+    if totals["passed"] != totals["cases"]:
         return 1
     return 0
 
@@ -1577,6 +1596,21 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     _add_graded_arguments(behavioral_parser)
+    behavioral_parser.add_argument(
+        "--attempts",
+        type=int,
+        default=1,
+        metavar="N",
+        help=(
+            "Run every case N times instead of once, and report how many of "
+            "each case's attempts passed. One run of a case is one sample: a "
+            "skill that fires four times in five and one that always fires "
+            "look identical. Diagnostic, not a gate -- a repeated run reports "
+            "the counts and reaches no verdict, because whether two of three "
+            "is a pass is not a question this command answers. Costs N times "
+            "the wall clock, and behavioral cases still run one at a time."
+        ),
+    )
     behavioral_parser.set_defaults(handler=cmd_behavioral)
 
     staleness_parser = commands.add_parser(

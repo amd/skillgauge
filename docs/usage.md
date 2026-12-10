@@ -18,6 +18,7 @@ CLI flag, and every workflow input. For writing a skill's dataset, see
 * [References](#references)
 * [Routing, and the bar it is held to](#routing-and-the-bar-it-is-held-to)
 * [Hardware a skill needs](#hardware-a-skill-needs)
+* [Running a case more than once](#running-a-case-more-than-once)
 * [Is the skill still earning its place?](#is-the-skill-still-earning-its-place)
 * [In CI: one job](#in-ci-one-job)
 * [In CI: the full pipeline](#in-ci-the-full-pipeline)
@@ -291,6 +292,40 @@ skill is added.
 Legs with a scoped environment run as a separate job, because a job's
 credentials are fixed before its matrix expands. A repo that declares no scoped
 environment gets one matrix, labels and all.
+
+## Running a case more than once
+
+A behavioral case runs once, so every result is one sample. A skill that fires
+four times in five and a skill that always fires produce the same green tick.
+`--attempts` runs each case several times and reports how many of its attempts
+passed:
+
+```bash
+skillgauge behavioral --skill rocm-doctor --attempts 3
+```
+
+```
+| Case | Skill | Attempts | Passed | Errored |
+| --- | --- | --- | --- | --- |
+| `rocm-under-wsl2` | `rocm-doctor` | 3 | 2 | 0 |
+```
+
+**It reports and does not gate.** Whether two of three is a pass is not a
+question this command answers, so a repeated run records the counts, reaches no
+verdict and exits 0. Run without `--attempts` for a pass or a fail; that path is
+unchanged, and `--attempts 1` is the default.
+
+The run record keeps `cases` and `attempts` apart for the same reason. One case
+run three times is one case, and counting the attempts as cases is how a
+repeated run would read as a larger suite that mostly passed. On a repeated run
+the `passed` total is absent rather than computed, so nothing downstream can
+read a verdict off a run that did not reach one.
+
+Two costs worth knowing before raising it. Wall clock multiplies by `N`, and
+behavioral cases still run one at a time, so three attempts over a suite that
+takes twenty minutes takes an hour. And the model is asked the same question `N`
+times, so the bill multiplies too. This is a flag to reach for when a result
+looks unstable, not one to put in CI.
 
 ## Is the skill still earning its place?
 
