@@ -16,6 +16,7 @@ CLI flag, and every workflow input. For writing a skill's dataset, see
 * [Configuring the repo under test](#configuring-the-repo-under-test)
 * [What the structural check asserts](#what-the-structural-check-asserts)
 * [What a run records](#what-a-run-records)
+* [Reading a run as a page](#reading-a-run-as-a-page)
 * [References](#references)
 * [Routing, and the bar it is held to](#routing-and-the-bar-it-is-held-to)
 * [Hardware a skill needs](#hardware-a-skill-needs)
@@ -357,6 +358,62 @@ room reads as having lost its checks. `meta` says so as well — `scoped`, `gate
 `--output` names the routing or behavioral report on those commands, so the gate
 does not take it. The markdown reaches `$GITHUB_STEP_SUMMARY` only when the gate
 stopped the run, because that is when nothing else will fill it.
+
+## Reading a run as a page
+
+`skillgauge report` turns the JSON those runs leave behind into one
+self-contained HTML page per skill — structural, routing and behavioral
+together, with the findings that matter at the top.
+
+```bash
+# the newest run of each tier under .skillgauge/runs, every skill they name
+skillgauge report
+
+# one skill, specific runs, a named file
+skillgauge report --skill rocm-doctor \
+  --run .skillgauge/runs/structural-20260101-120000.json \
+  --run .skillgauge/runs/routing-20260101-130000.json \
+  --output rocm-doctor.html
+```
+
+It renders and nothing else. No agent runs and no token is spent, and nothing
+a run *found* can fail it: the page reports a failure, it is not itself one, so
+a CI step that renders the artifact does not fail twice over what the grading
+step already failed on. It exits 1 only when it cannot do its own job — nothing
+to read, nothing naming a skill, one `--output` file asked to hold several
+skills, or a skill name it will not turn into a filename — and every one of
+those is settled before the first page is written, so a run that exits 1 has
+written nothing rather than a partial set. A run from last month re-renders into the same
+page it would have produced then.
+
+Which tier a file belongs to is read off the shape of its summary, not its
+name, because `--output` lets a run be written anywhere under any name. A
+staleness run answers for the behavioral tier: its graded arm *is* a behavioral
+run, with a baseline beside it, and the page shows the extra verdict.
+
+**A tier that did not run is said out loud.** This is the point of the command.
+A page that silently omitted a tier would read exactly like a page whose tier
+passed, so each absence is named, and the three kinds are kept apart:
+
+| What happened | What the page says |
+| --- | --- |
+| Nothing of that tier was found | `NOT RUN`, with the command that would produce it |
+| A run was found, but it passed this skill by | `NOT IN RUN`, naming the file that did not cover it |
+| The run reached the skill and every case errored | `NOT MEASURED` — an error is not a failure, and nobody measured the skill |
+
+A page is headlined `PASSED` only when all three tiers ran and all three came
+out green. A tier that ran and measured nothing — routing with no prompt of its
+own — leaves it `INCOMPLETE`.
+
+The page carries its own stylesheet, fetches nothing, and holds its content in
+the markup rather than in a script, so it survives being stripped, opens from a
+download, and reads the same offline. The handful of JavaScript it does ship
+only folds sections and selects a tier.
+
+Where it fits in CI: a workflow artifact, or GitHub Pages if you want it
+clickable from a pull request. Not a job summary — GitHub sanitises those,
+stripping `<script>` and `<style>`, so the markdown each command already writes
+to `$GITHUB_STEP_SUMMARY` stays the in-log view.
 
 ## References
 

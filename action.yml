@@ -16,7 +16,7 @@ description: >-
 
 inputs:
   command:
-    description: 'The skillgauge subcommand: structural, routing, behavioral, staleness, select, list-skills, template.'
+    description: 'The skillgauge subcommand: structural, routing, behavioral, staleness, select, list-skills, template, report.'
     required: true
   args:
     description: "Further arguments for the subcommand, shell-quoted."

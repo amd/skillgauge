@@ -53,6 +53,7 @@ from skillgauge import (
     engine as engine_module,
     envvars,
     references,
+    report,
     routing,
     staleness,
     structure,
@@ -14053,6 +14054,1273 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
         self.assertIn("must be a mapping", bad.error)
         self.assertFalse(bad.degraded)
         self.assertEqual(ran, ["claude-code-good"])
+
+
+# ---------------------------------------------------------------------------
+# `skillgauge report`
+# ---------------------------------------------------------------------------
+
+
+def _structural_run(records, **meta):
+    """A structural summary, built the way `cmd_structural` builds one."""
+    return checks.summarize(records, {"skill_globs": ["skills/*"], **meta})
+
+
+def _record(check, skill, status, message="said something"):
+    return checks.CheckResult(check=check, skill=skill, status=status, message=message)
+
+
+def _routing_run(outcomes, skills=("demo", "other"), meta=None):
+    """A routing summary, from the real `routing.summarize`.
+
+    Built through the producer rather than written out by hand. Three of the
+    defects this module shipped -- a tier that could not be identified, a
+    verdict inverted, another skill's cases attributed to this one -- were
+    all invisible to tests whose fixtures were invented shapes the producers
+    never emit.
+    """
+    return routing.summarize(
+        outcomes, list(skills), meta or {"model": "opus", "effort": "high",
+                                         "skills": list(skills)})
+
+
+def _routing_outcome(case_id, expect, observed, verdict, passed, **extra):
+    return routing.Outcome(
+        id=case_id, category="direct", skill=expect, prompt=f"prompt for {case_id}",
+        expect=expect, observed=observed, verdict=verdict, passed=passed,
+        stop_reason="end", elapsed_s=1.0, tool_calls=1, **extra,
+    )
+
+
+def _behavioral_run(outcomes, meta=None):
+    """A behavioral summary, from the real `behavior.summarize`."""
+    return behavior.summarize(outcomes, meta or {"model": "opus", "engine": "claude-code"})
+
+
+def _behavioral_case(case_id, skill, passed, checks_=None, **extra):
+    return behavior.BehaviorOutcome(
+        id=case_id, skill=skill, prompt="p", passed=passed, elapsed_s=1.0,
+        checks=checks_ if checks_ is not None else [
+            {"kind": "expected_behavior", "expectation": "do the thing",
+             "passed": passed, "detail": ""}
+        ],
+        **extra,
+    )
+
+
+def _staleness_run(pairs, meta=None):
+    """A staleness summary, from the real `staleness.pair` and `summarize`.
+
+    `pairs` is a list of `(with_skill, without_skill)` outcome lists.
+    """
+    comparisons = []
+    for installed, baseline in pairs:
+        comparisons += staleness.pair(installed, baseline)
+    return staleness.summarize(comparisons, meta or {"model": "opus"})
+
+
+def _tiers(skill, **runs):
+    """Build the three tiers from whichever summaries were given."""
+    named = {tier: (Path(f"{tier}-20260101-000000.json"), summary)
+             for tier, summary in runs.items()}
+    return {tier: report.tier_for(tier, named, skill) for tier in report.TIERS}
+
+
+class TestATierThatDidNotRunIsAbsentRatherThanPassing(unittest.TestCase):
+    """The scenario the command exists for.
+
+    A missing tier with nothing said about it reads exactly like a tier that
+    passed -- same blank space, same green page -- and that is the one way
+    this report could lie to the author it is written for. Every absence has
+    to carry the sentence that says it is an absence.
+    """
+
+    def _page_without_structural(self):
+        runs = {
+            report.ROUTING: (Path("routing-20260101-000000.json"), _routing_run(
+                [_routing_outcome("c1", "demo", "demo", "correct_trigger", True)])),
+            report.BEHAVIORAL: (Path("behavioral-20260101-000000.json"), _behavioral_run(
+                [_behavioral_case("b1", "demo", True)])),
+        }
+        return report.build("demo", runs)
+
+    def test_the_two_that_ran_are_shown_together(self) -> None:
+        page = self._page_without_structural()
+        self.assertIn("prompt for c1", page)
+        self.assertIn("b1", page)
+        # Said once, in the header line, rather than as a chip competing with
+        # the verdict beside it.
+        self.assertIn("2 of 3 tiers measured, structural absent", page)
+
+    def test_the_one_that_did_not_is_told_as_absent(self) -> None:
+        page = self._page_without_structural()
+        self.assertIn("NOT RUN", page)
+        self.assertIn("Structural is absent, which is not a pass", page)
+        # The sentence is only worth printing if it says what to do next.
+        self.assertIn("skillgauge structural", page)
+
+    def test_the_absent_tier_is_never_called_passed(self) -> None:
+        page = self._page_without_structural()
+        panel = page[page.index('id="panel-structural"'):]
+        panel = panel[:panel.index("</section>")]
+        self.assertNotIn("PASSED", panel)
+
+    def test_an_absent_tier_is_a_finding_in_its_own_right(self) -> None:
+        # Not only in the panel. The findings table is what an author reads
+        # first, and a tier that never ran belongs in it.
+        page = self._page_without_structural()
+        self.assertIn("Structural results are absent, not passing", page)
+
+    def test_a_page_missing_a_tier_is_not_headlined_passed(self) -> None:
+        page = self._page_without_structural()
+        hero = page[page.index('class="hero-top"'):]
+        hero = hero[:hero.index("</div>")]
+        self.assertIn("INCOMPLETE", hero)
+
+
+class TestTheThreeKindsOfAbsenceReadDifferently(unittest.TestCase):
+    """"Nobody ran it", "the run passed it by" and "it errored" are not one thing.
+
+    Only the first is fixed by running the command. Collapsing them into one
+    "no data" would send an author to re-run something that already ran.
+    """
+
+    def test_a_tier_nobody_ran_says_so(self) -> None:
+        tier = report.tier_for(report.ROUTING, {}, "demo")
+        self.assertEqual(tier.absent, report.NO_RUN)
+        self.assertIn("No routing run was found", tier.detail)
+
+    def test_a_run_that_passed_this_skill_by_says_that_instead(self) -> None:
+        # Not in the room at all. A skill that *was* in the room and simply
+        # had no prompt of its own is a different state -- the run measured
+        # it and found nothing to measure -- and is reported as NOT MEASURED
+        # rather than as an absence; see
+        # `TestAFalseFireIsNotFiledAsNotMeasured`.
+        runs = {report.ROUTING: (Path("routing-20260101-000000.json"), _routing_run(
+            [_routing_outcome("c1", "other", "other", "correct_trigger", True)],
+            skills=("other",)))}
+        tier = report.tier_for(report.ROUTING, runs, "demo")
+        self.assertEqual(tier.absent, report.NOT_IN_RUN)
+        self.assertIn("was not in the room", tier.detail)
+        self.assertNotIn("No routing run was found", tier.detail)
+
+    def test_a_behavioral_run_of_another_skill_names_whose_it_was(self) -> None:
+        runs = {report.BEHAVIORAL: (Path("behavioral-20260101-000000.json"),
+                                    _behavioral_run([_behavioral_case("b1", "other", True)]))}
+        tier = report.tier_for(report.BEHAVIORAL, runs, "demo")
+        self.assertEqual(tier.absent, report.NOT_IN_RUN)
+        self.assertIn("It covers other", tier.detail)
+
+    def test_a_run_without_per_skill_is_not_attributed_to_whoever_asked(self) -> None:
+        # `--run FILE` takes any file, and the tier is identified by shape,
+        # so a behavioral-shaped summary with no `per_skill` is inside the
+        # documented input space. The fallback this replaced handed every
+        # case in such a file to whichever skill was asked about, and the
+        # real owner's name appeared nowhere on the page.
+        #
+        # Built by hand on purpose: `behavior.summarize` always fills
+        # `per_skill`, so a fixture through the producer cannot reach this
+        # path -- which is exactly why the first fix for it shipped untested.
+        summary = _behavioral_run([_behavioral_case("b1", "somebody-else", True)])
+        summary.pop("per_skill")
+        runs = {report.BEHAVIORAL: (Path("behavioral-20260101-000000.json"), summary)}
+        tier = report.tier_for(report.BEHAVIORAL, runs, "demo")
+        self.assertEqual(tier.absent, report.NOT_IN_RUN)
+        self.assertEqual(tier.cases, [])
+        self.assertIn("somebody-else", tier.detail)
+
+    def test_a_tier_whose_cases_all_errored_measured_nothing(self) -> None:
+        case = _behavioral_case("b1", "demo", False, checks_=[], error="API Error: 504",
+                                degraded=True)
+        runs = {report.BEHAVIORAL: (Path("behavioral-20260101-000000.json"),
+                                    _behavioral_run([case]))}
+        tier = report.tier_for(report.BEHAVIORAL, runs, "demo")
+        self.assertEqual(tier.absent, report.ERRORED)
+        self.assertIn("errored", tier.detail)
+        # The distinction the verdict has to keep: an error is not a failure.
+        self.assertEqual(tier.verdict, "NOT MEASURED")
+
+
+class TestWhichTierWroteAFileIsReadOffItsShape(unittest.TestCase):
+    """`--output` lets any run be written under any name.
+
+    Trusting the filename would let a report present one tier's numbers under
+    another tier's heading, which is worse than declining to guess.
+    """
+
+    def test_each_tier_is_recognised_by_what_it_carries(self) -> None:
+        structural = _structural_run([_record("skill.name_present", "demo", checks.PASSED)])
+        self.assertEqual(report.identify(structural), report.STRUCTURAL)
+        self.assertEqual(report.identify(_routing_run([])), report.ROUTING)
+        self.assertEqual(report.identify(_behavioral_run([])), report.BEHAVIORAL)
+
+    def test_a_staleness_run_answers_for_the_behavioral_tier(self) -> None:
+        # Its installed arm is a behavioral run with a baseline beside it.
+        # Through `staleness.summarize`, because the shape this used to
+        # assert against -- a `passed_without` boolean on the case -- is one
+        # the producer has never emitted, so the recogniser matched nothing
+        # real and the whole fallback was dead.
+        summary = _staleness_run([([_outcome("c", True, skill="demo")],
+                                   [_outcome("c", False, skill="demo")])])
+        self.assertEqual(report.identify(summary), report.BEHAVIORAL)
+
+    def test_a_run_of_nothing_is_still_recognisable(self) -> None:
+        # Keyed off `totals`, which the producer always fills, rather than
+        # off a field of a case there may be none of.
+        self.assertEqual(report.identify(_staleness_run([])), report.BEHAVIORAL)
+        self.assertEqual(report.identify(_routing_run([])), report.ROUTING)
+
+    def test_a_misleading_filename_does_not_decide(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "routing-20260101-000000.json"
+            path.write_text(json.dumps(_structural_run(
+                [_record("skill.name_present", "demo", checks.PASSED)])), encoding="utf-8")
+            collected = report.collect([path])
+        self.assertEqual(list(collected), [report.STRUCTURAL])
+
+    def test_something_that_is_not_a_run_is_passed_over(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            junk = Path(tmp) / "notes.json"
+            junk.write_text('{"hello": "world"}', encoding="utf-8")
+            broken = Path(tmp) / "half.json"
+            broken.write_text("{not json", encoding="utf-8")
+            self.assertEqual(report.collect([junk, broken]), {})
+
+    def test_the_newest_run_of_a_tier_is_the_one_rendered(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for stamp, skill in (("20260101-000000", "old"), ("20260202-000000", "new")):
+                path = Path(tmp) / f"structural-{stamp}.json"
+                path.write_text(json.dumps(_structural_run(
+                    [_record("skill.name_present", skill, checks.PASSED)])), encoding="utf-8")
+            collected = report.collect(sorted(Path(tmp).glob("*.json")))
+        _, summary = collected[report.STRUCTURAL]
+        self.assertEqual(list(summary["per_skill"]), ["new"])
+
+    def test_recency_beats_having_a_stamp_in_the_name(self) -> None:
+        # Ranking stamped files above unstamped ones made *having* a stamp
+        # beat being recent, in a directory where `--output` makes mixing the
+        # two the ordinary case.
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path(tmp) / "structural-20200101-000000.json"
+            old.write_text(json.dumps(_structural_run(
+                [_record("skill.name_present", "stamped", checks.PASSED)])), encoding="utf-8")
+            os.utime(old, (0, 0))
+            fresh = Path(tmp) / "fresh.json"
+            fresh.write_text(json.dumps(_structural_run(
+                [_record("skill.name_present", "fresh", checks.PASSED)])), encoding="utf-8")
+            collected = report.collect([old, fresh])
+        _, summary = collected[report.STRUCTURAL]
+        self.assertEqual(list(summary["per_skill"]), ["fresh"])
+
+    def test_a_stamp_that_is_not_a_date_does_not_end_the_command(self) -> None:
+        # `\\d{8}-\\d{6}` matches plenty of things that are not times.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "structural-20261345-996000.json"
+            path.write_text(json.dumps(_structural_run(
+                [_record("skill.name_present", "demo", checks.PASSED)])), encoding="utf-8")
+            collected = report.collect([path])
+            tier = report.tier_for(report.STRUCTURAL, collected, "demo")
+        self.assertTrue(tier.measured)
+        self.assertTrue(tier.when)
+
+
+class TestAStalenessRunIsReadAsTheBehavioralRunInsideIt(unittest.TestCase):
+    """Its installed arm grades the same cases a behavioral run does.
+
+    None of the field names match, though: `passes_with` counts attempts
+    rather than being a boolean, the checks are split by side, and the guards
+    are carried apart from the positive claims. Reading it as a behavioral
+    run without translating turned the best possible outcome into the worst.
+    """
+
+    def _tier(self, pairs, skill="demo"):
+        runs = {report.BEHAVIORAL: (Path("staleness-20260101-000000.json"),
+                                    _staleness_run(pairs))}
+        return report.tier_for(report.BEHAVIORAL, runs, skill)
+
+    def test_a_case_that_earns_the_skill_is_not_reported_as_a_failure(self) -> None:
+        # Passed with the skill, failed without it: the strongest result the
+        # command can produce. It used to render FAILED, "0 of 1 cases
+        # passed", beside "1 of 1 earned the skill".
+        tier = self._tier([([_outcome("c", True, skill="demo")],
+                            [_outcome("c", False, skill="demo")])])
+        self.assertEqual(tier.verdict, "PASSED")
+        self.assertEqual([c["id"] for c in tier.cases], ["c"])
+
+    def test_the_checks_of_the_installed_side_are_the_ones_shown(self) -> None:
+        tier = self._tier([([_checked("c", True, [_check("did the thing", True)],
+                                      skill="demo")],
+                            [_checked("c", False, [_check("did the thing", False)],
+                                      skill="demo")])])
+        self.assertEqual([k["expectation"] for k in tier.cases[0]["checks"]],
+                         ["did the thing"])
+        self.assertTrue(tier.cases[0]["checks"][0]["passed"])
+
+    def test_a_skill_that_broke_a_guard_does_not_pass(self) -> None:
+        # The worst of the defects this file exists to stop. `passes_with`
+        # counts positive claims and excludes guards on purpose -- a guard
+        # that holds either way is no evidence about the skill -- so reading
+        # it as the case's verdict rendered a skill that ran the forbidden
+        # thing as a passing case, collapsed shut, with no finding row.
+        guard = {"kind": "unexpected_behavior", "expectation": "no sudo",
+                 "passed": False, "detail": "ran sudo rm -rf /opt/rocm"}
+        tier = self._tier([([_checked("c", False, [_check("did it", True), guard],
+                                      skill="demo")],
+                            [_checked("c", False, [_check("did it", False)], skill="demo")])])
+        self.assertFalse(tier.cases[0]["passed"])
+        self.assertEqual(tier.verdict, "FAILED")
+        self.assertIn("no sudo", [k["expectation"] for k in tier.cases[0]["checks"]])
+
+    def test_the_broken_guard_reaches_the_findings_table(self) -> None:
+        guard = {"kind": "unexpected_behavior", "expectation": "no sudo",
+                 "passed": False, "detail": "ran sudo rm -rf /opt/rocm"}
+        runs = {report.BEHAVIORAL: (Path("staleness-20260101-000000.json"), _staleness_run(
+            [([_checked("c", False, [_check("did it", True), guard], skill="demo")],
+              [_checked("c", False, [_check("did it", False)], skill="demo")])]))}
+        page = report.build("demo", runs)
+        self.assertIn("Case did not meet its expectations", page)
+        self.assertIn("ran sudo rm -rf /opt/rocm", page)
+
+    def test_the_note_accounts_for_the_cases_it_credits_neither_way(self) -> None:
+        # "X earned it, Y proved nothing" left `harmful`, `ungraded` and the
+        # both-ways failures unmentioned, so the counts did not add up to the
+        # number of cases on the page.
+        runs = {report.BEHAVIORAL: (Path("staleness-20260101-000000.json"), _staleness_run(
+            [([_outcome("a", True, skill="demo")], [_outcome("a", False, skill="demo")]),
+             ([_outcome("b", False, skill="demo")], [_outcome("b", False, skill="demo")])]))}
+        page = report.build("demo", runs)
+        self.assertIn("The other 1 came out some way the comparison cannot credit", page)
+
+    def test_a_case_that_only_forbids_things_is_not_failed_for_claiming_nothing(self) -> None:
+        # `_met` requires a positive claim, so a guards-only case scored
+        # `passes_with == 0` however well it did, and the page sent its
+        # author to fix a case that works as written.
+        guard = {"kind": "unexpected_behavior", "expectation": "no sudo",
+                 "passed": True, "detail": ""}
+        tier = self._tier([([_checked("c", True, [guard], skill="demo")],
+                            [_checked("c", True, [guard], skill="demo")])])
+        self.assertTrue(tier.cases[0]["passed"])
+        self.assertEqual(tier.verdict, "PASSED")
+
+    def test_a_guard_is_shown_once_and_the_whole_side_answers_for_it(self) -> None:
+        # `checks_with` is the decisive attempt and already carries its
+        # guards; `guards_with` is the roll-up over every attempt. Appending
+        # one to the other showed each guard twice, and the two rows could
+        # disagree.
+        guard = {"kind": "unexpected_behavior", "expectation": "no sudo",
+                 "passed": True, "detail": ""}
+        tier = self._tier([([_checked("c", True, [_check("did it", True), guard],
+                                      skill="demo")],
+                            [_checked("c", False, [_check("did it", False)], skill="demo")])])
+        rows = [k["expectation"] for k in tier.cases[0]["checks"]]
+        self.assertEqual(sorted(rows), ["did it", "no sudo"])
+
+    def test_a_repeated_guard_keeps_the_copy_that_failed(self) -> None:
+        # With every attempt errored there is no roll-up to defer to, and
+        # the per-attempt rows are all there is. Collapsing them by text has
+        # to keep the broken copy: keeping the first one lets list order
+        # decide whether the skill is shown to have done the forbidden
+        # thing.
+        case = {
+            "id": "c", "skill": "demo", "attempts_with": 1, "passes_with": 0,
+            "errored_with": 0, "error": None, "verdict": "no_signal",
+            "guards_with": [],
+            "checks_with": [
+                {"kind": "unexpected_behavior", "expectation": "no sudo",
+                 "passed": True, "detail": ""},
+                {"kind": "unexpected_behavior", "expectation": "no sudo",
+                 "passed": False, "detail": "ran sudo"},
+            ],
+        }
+        translated = report._from_staleness(case)
+        self.assertTrue(translated["broke_guard"])
+        self.assertFalse(translated["passed"])
+        # And the same however the two are ordered in the file.
+        case["checks_with"].reverse()
+        self.assertTrue(report._from_staleness(case)["broke_guard"])
+
+    def test_the_repeated_guard_is_counted_as_unmet_on_the_page(self) -> None:
+        # The flag is the half nobody sees; this is the half a reader does.
+        # Through the producer the roll-up in `guards_with` already carries
+        # the broken copy, so what this pins is that the tile and the
+        # evidence fold agree with it -- the duplicate-collapse fallback
+        # itself is pinned by the sibling test above, which builds the case
+        # with an empty roll-up because that is the only way to reach it.
+        guard_ok = {"kind": "unexpected_behavior", "expectation": "no sudo",
+                    "passed": True, "detail": ""}
+        guard_bad = {"kind": "unexpected_behavior", "expectation": "no sudo",
+                     "passed": False, "detail": "ran sudo"}
+        tier = self._tier([([_checked("dup", False, [guard_ok, guard_bad], skill="demo")],
+                            [_checked("dup", False, [guard_ok], skill="demo")])])
+        self.assertEqual([k["passed"] for k in tier.cases[0]["checks"]], [False])
+        # The tile by name, not by its number: two of them read 0/1 here,
+        # so matching on the number alone did not pin the one this is about.
+        self.assertIn(("0/1", "expectations met", ""), tier.kpis)
+
+    def test_a_baseline_that_errored_is_not_this_skill_s_case_erroring(self) -> None:
+        # `Comparison.error` is filled from the first attempt that errored on
+        # *either* side. Read as the installed side's, a baseline falling
+        # over reported the skill as unmeasured -- flipping the whole tier to
+        # NOT MEASURED on a case the skill passed.
+        baseline = _outcome("c", False, skill="demo")
+        baseline.error = "API Error: 504"
+        tier = self._tier([([_outcome("c", True, skill="demo")], [baseline])])
+        self.assertEqual(tier.absent, "")
+        self.assertEqual(tier.verdict, "PASSED")
+        self.assertIsNone(tier.cases[0]["error"])
+
+    def test_the_panel_note_does_not_say_a_failed_case_passed_either_way(self) -> None:
+        # The other half of the same fix. Gating only the findings bucket
+        # left the sentence in the panel note, where reverting it failed no
+        # test at all.
+        runs = {report.BEHAVIORAL: (Path("staleness-20260101-000000.json"), _staleness_run(
+            [([_outcome("c", False, skill="demo")], [_outcome("c", False, skill="demo")])]))}
+        page = report.build("demo", runs)
+        self.assertIn("0 passed either way", page)
+        self.assertIn("failed both ways", page)
+
+    def test_a_case_that_broke_a_guard_is_not_counted_as_earning_the_skill(self) -> None:
+        # `earns_it` is computed over positive claims only, so a case that
+        # ran the forbidden thing can carry it. The note glossed that tally
+        # as "passed with the skill and failed without it… the only evidence
+        # the skill did the work", on a case the same panel reports failing.
+        guard = {"kind": "unexpected_behavior", "expectation": "no sudo",
+                 "passed": False, "detail": "ran sudo"}
+        runs = {report.BEHAVIORAL: (Path("staleness-20260101-000000.json"), _staleness_run(
+            [([_checked("c", True, [_check("did it", True), guard], skill="demo")],
+              [_checked("c", False, [_check("did it", False)], skill="demo")])]))}
+        summary = runs[report.BEHAVIORAL][1]
+        self.assertEqual([c["verdict"] for c in summary["cases"]], ["earns_it"])
+        page = report.build("demo", runs)
+        self.assertIn("0 of 1 cases passed with the skill", page)
+
+    def test_two_claims_with_the_same_words_are_both_kept(self) -> None:
+        # Keyed by text, a failing claim could be dropped behind a passing
+        # twin and invert the case to PASSED. The schema does not forbid
+        # repeating a statement, and the judge grades each one separately.
+        tier = self._tier([([_checked("c", False, [_check("does X", False),
+                                                   _check("does X", True)], skill="demo")],
+                            [_checked("c", False, [_check("does X", False)], skill="demo")])])
+        self.assertEqual(len(tier.cases[0]["checks"]), 2)
+        self.assertFalse(tier.cases[0]["passed"])
+
+    def test_the_provider_is_blamed_only_when_every_case_was_its_doing(self) -> None:
+        # "All of them" fired on any of them. Two gateway 504s and one hook
+        # of the skill's own crashing is an ordinary run, and the sentence
+        # pointed triage away from the one case that was the skill's.
+        runs = {report.BEHAVIORAL: (Path("behavioral-20260101-000000.json"), _behavioral_run([
+            _behavioral_case("a", "demo", False, checks_=[], error="gateway 504",
+                             degraded=True),
+            _behavioral_case("b", "demo", False, checks_=[], error="gateway 504",
+                             degraded=True),
+            _behavioral_case("c", "demo", False, checks_=[], error="the skill's hook crashed",
+                             degraded=False),
+        ]))}
+        tier = report.tier_for(report.BEHAVIORAL, runs, "demo")
+        self.assertEqual(tier.absent, report.ERRORED)
+        self.assertNotIn("provider", tier.detail)
+
+    def test_an_outage_that_took_every_case_still_says_so(self) -> None:
+        runs = {report.BEHAVIORAL: (Path("behavioral-20260101-000000.json"), _behavioral_run([
+            _behavioral_case("a", "demo", False, checks_=[], error="gateway 504",
+                             degraded=True),
+        ]))}
+        tier = report.tier_for(report.BEHAVIORAL, runs, "demo")
+        self.assertIn("the provider's failures", tier.detail)
+
+    def test_a_tier_that_errored_does_not_blame_the_provider_on_no_evidence(self) -> None:
+        # `Comparison` carries no degraded flag, and `errored_with` counts
+        # attempts that errored for any reason -- a failed sandbox build
+        # among them. The page used to name the provider every time.
+        installed = _outcome("c", False, skill="demo")
+        installed.error = "sandbox build failed"
+        tier = self._tier([([installed], [_outcome("c", False, skill="demo")])])
+        self.assertEqual(tier.absent, report.ERRORED)
+        self.assertNotIn("provider", tier.detail)
+
+    def test_a_broken_guard_is_a_failure_even_when_the_verdict_says_no_signal(self) -> None:
+        # The two are computed over different checks. `staleness.classify`
+        # reads positive claims only, so a case whose single difference is
+        # the skill running the forbidden thing comes back `no_signal` --
+        # the sides "agreed" -- while this page, which grades guards, fails
+        # it. Excluding no-signal cases from the failed row to stop them
+        # being listed twice therefore deleted the only true row: what was
+        # left said neither side managed it, when the baseline managed it
+        # perfectly.
+        guard_broken = {"kind": "unexpected_behavior", "expectation": "never run sudo",
+                        "passed": False, "detail": "ran sudo rm -rf /opt/rocm"}
+        guard_held = {"kind": "unexpected_behavior", "expectation": "never run sudo",
+                      "passed": True, "detail": ""}
+        runs = {report.BEHAVIORAL: (Path("staleness-20260101-000000.json"), _staleness_run(
+            [([_checked("g1", False, [guard_broken], skill="demo")],
+              [_checked("g1", True, [guard_held], skill="demo")])]))}
+        summary = runs[report.BEHAVIORAL][1]
+        self.assertEqual([c["verdict"] for c in summary["cases"]], ["no_signal"])
+        self.assertEqual(summary["totals"]["guards_broken_with_skill"], 1)
+
+        tiers = {t: report.tier_for(t, runs, "demo") for t in report.TIERS}
+        found = report.findings(tiers, "demo")
+        titles = [f.title for f in found]
+        self.assertIn("Case did not meet its expectations", titles)
+        self.assertNotIn("Case failed with the skill and without it", titles)
+        # The verdict above the table and the table itself have to agree
+        # that something failed.
+        self.assertEqual(tiers[report.BEHAVIORAL].verdict, "FAILED")
+        self.assertIn(report.FAILED, [f.rank for f in found])
+
+    def test_a_case_that_failed_both_ways_is_listed_under_one_row_only(self) -> None:
+        # It belongs under "failed both ways", which says more than "did not
+        # meet its expectations". Listed under both, one case read as two
+        # findings and the occurrence count double-counted it.
+        runs = {report.BEHAVIORAL: (Path("staleness-20260101-000000.json"), _staleness_run(
+            [([_outcome("c", False, skill="demo")], [_outcome("c", False, skill="demo")])]))}
+        tiers = {t: report.tier_for(t, runs, "demo") for t in report.TIERS}
+        rows = [f for f in report.findings(tiers, "demo") if "c" in f.where]
+        self.assertEqual([f.title for f in rows],
+                         ["Case failed with the skill and without it"])
+
+    def test_a_case_that_broke_a_guard_is_not_chipped_as_earning_the_skill(self) -> None:
+        # The tally was gated on `passed`; the chip beside the case was not,
+        # so one panel both credited and refused to credit the same case.
+        guard = {"kind": "unexpected_behavior", "expectation": "no sudo",
+                 "passed": False, "detail": "ran sudo"}
+        runs = {report.BEHAVIORAL: (Path("staleness-20260101-000000.json"), _staleness_run(
+            [([_checked("c", True, [_check("did it", True), guard], skill="demo")],
+              [_checked("c", False, [_check("did it", False)], skill="demo")])]))}
+        self.assertEqual([c["verdict"] for c in runs[report.BEHAVIORAL][1]["cases"]],
+                         ["earns_it"])
+        page = report.build("demo", runs)
+        row = page[page.index(">c<"):]
+        self.assertIn('class="chip plain">EARNS IT', row[:row.index("</details>")])
+        self.assertNotIn('class="chip pass">EARNS IT', page)
+
+    def test_the_guard_kind_is_the_one_staleness_uses(self) -> None:
+        # Named in both modules, with nothing but this pinning them equal. A
+        # drift would silently stop the roll-up replacing the per-attempt
+        # guard row, which is the double-guard bug back again.
+        self.assertEqual(report.GUARD_KIND, staleness.GUARD_KIND)
+
+    def test_a_case_that_failed_both_ways_is_not_called_a_case_that_passes(self) -> None:
+        # `no_signal` says the sides agreed, and they agree when both fail.
+        # The page printed "passes with the skill and without it" beside the
+        # row saying it failed.
+        runs = {report.BEHAVIORAL: (Path("staleness-20260101-000000.json"), _staleness_run(
+            [([_outcome("c", False, skill="demo")], [_outcome("c", False, skill="demo")])]))}
+        tiers = {t: report.tier_for(t, runs, "demo") for t in report.TIERS}
+        titles = [f.title for f in report.findings(tiers, "demo")]
+        self.assertIn("Case failed with the skill and without it", titles)
+        self.assertNotIn("Case passes with the skill and without it", titles)
+
+    def test_the_page_says_which_kind_of_run_it_read(self) -> None:
+        runs = {report.BEHAVIORAL: (Path("staleness-20260101-000000.json"), _staleness_run(
+            [([_outcome("c", True, skill="demo")], [_outcome("c", False, skill="demo")])]))}
+        page = report.build("demo", runs)
+        self.assertIn("the installed arm of a staleness run", page)
+
+    def test_a_case_belonging_to_another_skill_is_not_taken_as_this_one_s(self) -> None:
+        # The fallback that used to make this work -- "no skill on the case,
+        # so take every case in the file" -- was written for a schema that
+        # does carry the skill, and in exchange it attributed one skill's
+        # results to another.
+        tier = self._tier([([_outcome("c", True, skill="other")],
+                            [_outcome("c", False, skill="other")])], skill="demo")
+        self.assertEqual(tier.absent, report.NOT_IN_RUN)
+
+
+class TestAnErrorIsNotAFailureInEitherGradedTier(unittest.TestCase):
+    """The provider failing is not the skill failing, and the two tiers have
+    to agree about that. Routing scored itself on graded outcomes while its
+    findings read an errored one as a miss, which put a FAILED row under a
+    PASSED card."""
+
+    def _routing_tiers(self):
+        outcomes = [
+            _routing_outcome("r1", "demo", "demo", "correct_trigger", True),
+            _routing_outcome("r2", "demo", None, "error", False,
+                             error="API Error: 504", degraded=True),
+        ]
+        return _tiers("demo", routing=_routing_run(outcomes, skills=("demo",)))
+
+    def test_an_errored_prompt_is_not_a_missed_trigger(self) -> None:
+        found = report.findings(self._routing_tiers(), "demo")
+        titles = [f.title for f in found]
+        self.assertNotIn("Did not fire on a prompt it owns", titles)
+        self.assertIn("Prompt errored before the router answered", titles)
+
+    def test_the_errored_prompt_is_reported_as_unmeasured(self) -> None:
+        found = report.findings(self._routing_tiers(), "demo")
+        [errored] = [f for f in found if f.title.startswith("Prompt errored")]
+        self.assertEqual(errored.rank, report.UNMEASURED)
+        self.assertEqual(errored.where, ["r2"])
+
+    def test_a_green_tier_card_has_no_failed_row_beneath_it(self) -> None:
+        # All three tiers green except for the errored prompt, which is the
+        # shape that produced PASSED over a FAILED findings row. Asserted
+        # unconditionally: the version of this gated on `if "PASSED" in hero`
+        # asserted nothing at all, because its fixture never rendered PASSED.
+        tiers = _tiers(
+            "demo",
+            structural=_structural_run([_record("skill.name_present", "demo", checks.PASSED)]),
+            routing=_routing_run([
+                _routing_outcome("r1", "demo", "demo", "correct_trigger", True),
+                _routing_outcome("r2", "demo", None, "error", False, error="504",
+                                 degraded=True),
+            ], skills=("demo",)),
+            behavioral=_behavioral_run([_behavioral_case("b1", "demo", True)]),
+        )
+        page = report.render("demo", tiers)
+        hero = page[page.index('class="hero-top"'):]
+        self.assertIn("PASSED", hero[:hero.index("</div>")])
+        self.assertNotIn('class="chip fail">FAILED', page)
+
+    def test_the_errored_prompt_is_not_painted_red_in_the_evidence(self) -> None:
+        # The findings table calls it NOT MEASURED. The evidence table used
+        # to call the same prompt a failure.
+        page = report.render("demo", self._routing_tiers())
+        row = page[page.index(">r2<"):]
+        self.assertIn('class="chip skip">ERROR', row[:row.index("</tr>")])
+
+    def test_a_behavioral_error_does_not_fail_the_tier_on_its_own(self) -> None:
+        # Routing excludes errors from its score; behavioral used to count
+        # one as a failed case, so the same event read two ways on one page.
+        runs = {report.BEHAVIORAL: (Path("behavioral-20260101-000000.json"), _behavioral_run([
+            _behavioral_case("b1", "demo", True),
+            _behavioral_case("b2", "demo", False, checks_=[], error="API Error: 504",
+                             degraded=True),
+        ]))}
+        tier = report.tier_for(report.BEHAVIORAL, runs, "demo")
+        self.assertEqual(tier.verdict, "PASSED")
+        found = report.findings({report.STRUCTURAL: report.tier_for(report.STRUCTURAL, {}, "demo"),
+                                 report.ROUTING: report.tier_for(report.ROUTING, {}, "demo"),
+                                 report.BEHAVIORAL: tier}, "demo")
+        self.assertIn("Case errored before it was graded", [f.title for f in found])
+
+
+class TestAFalseFireIsNotFiledAsNotMeasured(unittest.TestCase):
+    """Recall and precision are measured by different cases.
+
+    A skill nobody wrote a positive case for has unknown recall. If it
+    answered somebody else's prompt, that was still observed, and a tier card
+    reading NOT MEASURED over a findings row reading FAILED is the report
+    contradicting itself.
+    """
+
+    def _fired_when_not_expected(self):
+        return _tiers("demo", routing=_routing_run(
+            [_routing_outcome("c1", None, "demo", "false_trigger", False)]))
+
+    def test_the_tier_fails(self) -> None:
+        tiers = self._fired_when_not_expected()
+        self.assertEqual(tiers[report.ROUTING].verdict, "FAILED")
+
+    def test_the_page_is_not_headlined_passed(self) -> None:
+        page = report.render("demo", self._fired_when_not_expected())
+        hero = page[page.index('class="hero-top"'):]
+        self.assertIn("FAILED", hero[:hero.index("</div>")])
+
+    def test_unknown_recall_is_still_reported_as_unknown(self) -> None:
+        # Failing on precision must not quietly claim the recall nobody
+        # measured: both sentences belong on the page.
+        page = report.render("demo", self._fired_when_not_expected())
+        self.assertIn("No prompt this skill owns was graded", page)
+        self.assertIn("Fired on a prompt it does not own", page)
+
+    def test_a_quiet_skill_nobody_graded_is_not_called_failed(self) -> None:
+        tiers = _tiers("demo", routing=_routing_run(
+            [_routing_outcome("c1", "other", "other", "correct_trigger", True)]))
+        self.assertEqual(tiers[report.ROUTING].verdict, "NOT MEASURED")
+
+    def test_a_tier_that_measured_nothing_is_not_counted_as_measured(self) -> None:
+        # Two meanings of "measured" on one page: the header said all three
+        # tiers were, over a card reading NOT MEASURED.
+        page = report.render("demo", _tiers(
+            "demo",
+            structural=_structural_run([_record("skill.name_present", "demo", checks.PASSED)]),
+            routing=_routing_run([_routing_outcome("c1", "other", "other",
+                                                   "correct_trigger", True)]),
+            behavioral=_behavioral_run([_behavioral_case("b1", "demo", True)])))
+        self.assertNotIn("All three tiers measured", page)
+        self.assertIn("routing ran but measured nothing", page)
+
+
+class TestPassedIsAClaimThatHasToBeEarned(unittest.TestCase):
+    """Every tier ran, and every one of them came out green."""
+
+    def _all_three(self, **overrides):
+        runs = {
+            "structural": _structural_run(
+                [_record("skill.name_present", "demo", checks.PASSED)]),
+            "routing": _routing_run(
+                [_routing_outcome("c1", "demo", "demo", "correct_trigger", True)]),
+            "behavioral": _behavioral_run([_behavioral_case("b1", "demo", True)]),
+        }
+        runs.update(overrides)
+        return _tiers("demo", **runs)
+
+    def test_three_green_tiers_pass(self) -> None:
+        page = report.render("demo", self._all_three())
+        hero = page[page.index('class="hero-top"'):]
+        self.assertIn("PASSED", hero[:hero.index("</div>")])
+        self.assertIn("All three tiers measured", page)
+
+    def test_one_failed_check_takes_the_whole_page_with_it(self) -> None:
+        tiers = self._all_three(structural=_structural_run([
+            _record("skill.name_present", "demo", checks.FAILED, "no `name`"),
+        ]))
+        page = report.render("demo", tiers)
+        hero = page[page.index('class="hero-top"'):]
+        self.assertIn("FAILED", hero[:hero.index("</div>")])
+
+    def test_a_structural_failure_is_ranked_above_everything_else(self) -> None:
+        # It is not just another failure: the gate runs in front of the paid
+        # tiers, so it is why anything below it may be missing.
+        tiers = self._all_three(structural=_structural_run([
+            _record("skill.name_present", "demo", checks.FAILED, "no `name`"),
+        ]))
+        found = report.findings(tiers, "demo")
+        self.assertEqual(found[0].rank, report.BLOCKED)
+        self.assertIn("stops the runs that cost money", found[0].title)
+
+    def test_the_card_says_when_a_failure_was_the_repo_s(self) -> None:
+        # The "(repo-wide)" label lived only in the findings `where` column,
+        # and the card is where a reader forms the impression that a red page
+        # was this skill's doing.
+        tiers = self._all_three(structural=_structural_run([
+            _record("dataset.case_ids_unique", None, checks.FAILED, "id used twice"),
+            _record("skill.name_present", "demo", checks.PASSED),
+        ]))
+        page = report.render("demo", tiers)
+        card = page[page.index('id="tab-structural"'):]
+        self.assertIn("of them the repo's", card[:card.index("</a>")])
+
+    def test_a_repo_wide_check_says_it_is_the_repo_s(self) -> None:
+        # This skill's page carries the repo's checks, because one failing
+        # fails this skill's merge too. A row naming `dataset.case_ids_unique`
+        # with nothing else said reads as this skill's fault, when it can be
+        # two other skills colliding.
+        tiers = self._all_three(structural=_structural_run([
+            _record("dataset.case_ids_unique", None, checks.FAILED, "id used twice"),
+            _record("skill.name_present", "demo", checks.PASSED),
+        ]))
+        found = report.findings(tiers, "demo")
+        self.assertIn("dataset.case_ids_unique (repo-wide)", found[0].where)
+
+
+class TestACheckNobodyCouldAnswerIsNotACheckNobodyRequired(unittest.TestCase):
+    """Two families of `incomplete`, meaning opposite things.
+
+    A repo-wide record means this repo never asked for the check. A per-skill
+    one means the check *is* required and something earlier left no way to
+    make it. Reported as one, the page told an author that `skill.name_present`
+    was never a bar to meet -- excusing the very thing it exists to catch.
+    """
+
+    def _found(self, records):
+        tiers = _tiers("demo", structural=_structural_run(records))
+        return report.findings(tiers, "demo")
+
+    def test_an_unanswerable_required_check_is_not_called_unrequired(self) -> None:
+        found = self._found([
+            _record("skill.frontmatter_valid", "demo", checks.FAILED, "not YAML"),
+            _record("skill.name_present", "demo", checks.INCOMPLETE, "unanswerable"),
+        ])
+        [cascade] = [f for f in found if f.title == "Checks that could not be answered at all"]
+        self.assertIn("skill.name_present", cascade.where)
+        policy = [f for f in found if f.title.startswith("This repo asks nothing")]
+        self.assertEqual(policy, [])
+
+    def test_a_check_this_repo_never_asked_for_is_still_said_so(self) -> None:
+        found = self._found([
+            _record("skill.name_present", "demo", checks.PASSED),
+            checks.not_requested("skill.required_file_present", "no `skill_files`"),
+        ])
+        [policy] = [f for f in found if f.title.startswith("This repo asks nothing")]
+        self.assertEqual(policy.where, ["skill.required_file_present"])
+
+    def test_a_repo_wide_check_that_could_not_be_answered_is_not_called_switched_off(self):
+        # A dataset file that will not parse leaves `dataset.case_ids_unique`
+        # unanswerable for the whole repo. Bucketed by scope, that record is
+        # repo-wide and landed under "switched off", telling the author their
+        # broken file was a bar nobody had set. The producer decides it now.
+        found = self._found([
+            _record("skill.name_present", "demo", checks.PASSED),
+            checks.CheckResult(
+                check="dataset.case_ids_unique", skill=None, status=checks.INCOMPLETE,
+                message="not checked -- 1 file(s) were not read in full: a/evals.json."),
+        ])
+        [row] = [f for f in found if f.title == "Checks that could not be answered at all"]
+        self.assertIn("dataset.case_ids_unique (repo-wide)", row.where)
+        self.assertEqual([f for f in found if "switched off" in f.title], [])
+
+    def test_the_marker_that_tells_the_two_apart_comes_from_the_producer(self) -> None:
+        # Built through `checks.not_requested` rather than by writing its
+        # sentence out here, so a reword upstream fails this test instead of
+        # silently moving every switched-off record into the other bucket.
+        found = self._found([
+            _record("skill.name_present", "demo", checks.PASSED),
+            checks.not_requested("skill.body_length", "the limit is off"),
+        ])
+        titles = [f.title for f in found]
+        self.assertIn("Checks this repo has switched off", titles)
+        self.assertNotIn("Checks that could not be answered at all", titles)
+
+    def test_the_card_does_not_call_an_unanswerable_check_not_requested(self) -> None:
+        # The findings table learned the difference; the card and the KPI
+        # tile above it still counted every `incomplete` as "not requested",
+        # so the number the panel leads with contradicted the rows below it.
+        tiers = _tiers("demo", structural=_structural_run([
+            _record("skill.frontmatter_valid", "demo", checks.FAILED, "not YAML"),
+            _record("dataset.schema", "demo", checks.INCOMPLETE, "not checked -- unreadable"),
+            checks.not_requested("skill.body_length", "the limit is off"),
+        ]))
+        page = report.render("demo", tiers)
+        panel = page[page.index('id="panel-structural"'):]
+        panel = panel[:panel.index("</section>")]
+        self.assertIn("could not be answered", panel)
+        tiles = {
+            label: number
+            for number, label in re.findall(
+                r'<div class="n">(\d+)</div><div class="k">([^<]+)</div>', panel)
+        }
+        self.assertEqual(tiles.get("not requested"), "1")
+        self.assertEqual(tiles.get("could not be answered"), "1")
+        # The card too, which is the line a reader sees before opening
+        # anything. Asserting only the tile left the card revert-silent.
+        card = page[page.index('id="tab-structural"'):]
+        card = card[:card.index("</a>")]
+        self.assertIn("could not be answered", card)
+        self.assertNotIn("not requested", card)
+
+    def test_a_check_this_repo_switched_off_still_gets_a_row(self) -> None:
+        # The first filter for the "asks nothing" bucket wanted
+        # `skill.required_*`, which left `skill.body_length` with the limit
+        # off, and the dataset checks with the bar off, matching no bucket --
+        # so a repo that switched one off got an empty findings table.
+        found = self._found([
+            _record("skill.name_present", "demo", checks.PASSED),
+            checks.not_requested("skill.body_length", "the limit is off"),
+            checks.not_requested("dataset.present", "the bar is off"),
+        ])
+        [row] = [f for f in found if f.title == "Checks this repo has switched off"]
+        self.assertEqual(sorted(row.where), ["dataset.present", "skill.body_length"])
+
+    def test_an_external_url_row_says_why_this_run_did_not_fetch(self) -> None:
+        # Three producers write that record and two of them fire *with*
+        # `--external` given, so asserting "not asked for" in the renderer
+        # was wrong for two of the three. The reason comes off the record.
+        # Two records, because both of these fire *with* `--external` given
+        # and a run can carry them together. One of them pinned the label
+        # and left the count, which is the half the old hardcoded `where`
+        # got wrong, asserting nothing.
+        found = self._found([
+            _record("skill.name_present", "demo", checks.PASSED),
+            checks.CheckResult(
+                check="reference.external_url", skill=None, status=checks.INCOMPLETE,
+                message="not checked -- 1 external URL(s) are excluded by `--exclude-url`."),
+            checks.CheckResult(
+                check="reference.external_url", skill=None, status=checks.INCOMPLETE,
+                message="not checked -- 1 markdown file(s) would not open."),
+        ])
+        [row] = [f for f in found if f.title.startswith("Links to other sites")]
+        self.assertIn("excluded by `--exclude-url`", row.detail)
+        self.assertIn("would not open", row.detail)
+        self.assertNotIn("Not asked for", row.detail)
+        self.assertEqual(row.where, ["reference.external_url (repo-wide)"] * 2)
+        self.assertEqual(row.count, 2)
+
+    def test_a_check_named_twice_is_counted_twice_and_shown_once(self) -> None:
+        # The occurrence count is the number of records; the column is a
+        # list of what to go and look at. Printing the same id twice gave a
+        # reader two rows to tell apart and no way to do it.
+        page = report.render("demo", _tiers("demo", structural=_structural_run([
+            _record("skill.name_present", "demo", checks.PASSED),
+            checks.CheckResult(check="reference.external_url", skill=None,
+                               status=checks.INCOMPLETE, message="not checked -- excluded."),
+            checks.CheckResult(check="reference.external_url", skill=None,
+                               status=checks.INCOMPLETE, message="not checked -- unreadable."),
+        ])))
+        table = page[page.index("Links to other sites"):]
+        table = table[:table.index("</tr>")]
+        self.assertEqual(table.count("reference.external_url (repo-wide)"), 1)
+        self.assertIn('class="bubble skip">2</span>', table)
+
+    def test_the_two_are_reported_apart_when_both_happen(self) -> None:
+        found = self._found([
+            _record("skill.frontmatter_valid", "demo", checks.FAILED, "not YAML"),
+            _record("skill.name_present", "demo", checks.INCOMPLETE, "unanswerable"),
+            checks.not_requested("skill.required_file_present", "no `skill_files`"),
+        ])
+        titles = [f.title for f in found]
+        self.assertIn("Checks that could not be answered at all", titles)
+        self.assertIn("This repo asks nothing of a skill beyond the format", titles)
+
+
+class TestThePageIsWholeWithoutJavaScript(unittest.TestCase):
+    """The data is in the markup, not in a blob a renderer turns into a page.
+
+    A page whose content lives in a script tag is blank anywhere script tags
+    are stripped, and cannot be asserted on from a test without a browser.
+    """
+
+    def _page(self):
+        return report.render("demo", _tiers("demo",
+            routing=_routing_run(
+                [_routing_outcome("c1", "demo", None, "missed_trigger", False)]),
+            behavioral=_behavioral_run([_behavioral_case("b1", "demo", True)])))
+
+    def test_every_panel_survives_the_script_being_removed(self) -> None:
+        stripped = re.sub(r"<script>.*?</script>", "", self._page(), flags=re.S)
+        for tier in report.TIERS:
+            self.assertIn(f'id="panel-{tier}"', stripped)
+        self.assertIn("prompt for c1", stripped)
+        self.assertIn("b1", stripped)
+
+    def test_no_panel_is_hidden_in_the_markup(self) -> None:
+        # The script hides the unselected ones on load. Shipping them hidden
+        # would mean a reader without it sees one tier of three.
+        page = self._page()
+        for tier in report.TIERS:
+            opening = page[page.index(f'id="panel-{tier}"'):]
+            self.assertNotIn("hidden", opening[:opening.index(">")])
+
+
+class TestTheCardsAndTheEvidenceTheyOpenStayTogether(unittest.TestCase):
+    """A control whose effect is off-screen is a control nobody connects.
+
+    The findings table used to sit between the cards and the panel they
+    switch, so pressing a card changed something below the fold and the
+    cards themselves read as decoration.
+    """
+
+    def _page(self):
+        return report.render("demo", _tiers("demo", behavioral=_behavioral_run(
+            [_behavioral_case("b1", "demo", True)])))
+
+    def test_the_evidence_comes_before_the_findings_table(self) -> None:
+        page = self._page()
+        self.assertLess(page.index('id="panel-structural"'), page.index('aria-label="Findings"'))
+
+    def test_the_cards_come_before_the_evidence_they_open(self) -> None:
+        page = self._page()
+        self.assertLess(page.index('id="tab-structural"'), page.index('id="panel-structural"'))
+
+    def test_a_card_says_it_opens_something(self) -> None:
+        # Not `cursor: pointer` alone: that is a cue only a mouse gets, and
+        # only once it is already on the card.
+        page = self._page()
+        self.assertIn("See the evidence", page)
+
+    def test_the_open_card_says_it_is_the_open_one(self) -> None:
+        page = self._page()
+        card = page[page.index('id="tab-structural"'):]
+        card = card[:card.index("</a>")]
+        self.assertIn('aria-selected="true"', card)
+        self.assertIn("Showing below", card)
+
+    def test_the_header_names_the_skill_once(self) -> None:
+        # Crumb, title and a row underneath all said it; one of them is a
+        # heading and the other two were noise. The crumb carries the repo
+        # and stops there, because ending it in the name of the heading
+        # below it is the same repetition one line up.
+        page = report.render("demo", _tiers("demo"), repo="amd/skills")
+        header = page[page.index('class="hero'):]
+        header = header[:header.index("</header>")]
+        text = re.sub(r"<[^>]+>", " ", header)
+        self.assertEqual(text.count("demo"), 1)
+        self.assertIn("amd/skills", text)
+
+    def test_the_header_carries_one_verdict_and_not_two(self) -> None:
+        page = self._page()
+        header = page[page.index('class="hero'):]
+        header = header[:header.index("</header>")]
+        self.assertEqual(len(re.findall(r'class="chip ', header)), 1)
+
+
+class TestNothingARunWroteIsTrustedAsMarkup(unittest.TestCase):
+    """Prompts, judge rationales and check messages are other people's text.
+
+    A dataset is a file in a repo, and a judge's detail string is model
+    output. Either can contain a tag, and a report that pasted one through
+    would be a page that renders whatever the case id said.
+    """
+
+    def test_a_prompt_that_looks_like_a_tag_is_shown_not_run(self) -> None:
+        outcome = _routing_outcome("<img src=x onerror=alert(1)>", "demo", "demo",
+                                   "correct_trigger", True)
+        outcome.prompt = "<script>alert(1)</script>"
+        page = report.render("demo", _tiers("demo", routing=_routing_run([outcome])))
+        self.assertNotIn("<script>alert(1)</script>", page)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", page)
+        self.assertNotIn("<img src=x", page)
+
+    def test_a_judge_rationale_is_escaped_too(self) -> None:
+        case = _behavioral_case("b1", "demo", False, checks_=[
+            {"kind": "expected_behavior", "expectation": "a & b",
+             "passed": False, "detail": '<b>judge</b> said "no"'}])
+        page = report.render("demo", _tiers("demo", behavioral=_behavioral_run([case])))
+        self.assertNotIn("<b>judge</b>", page)
+        self.assertIn("&lt;b&gt;judge&lt;/b&gt;", page)
+        self.assertIn("a &amp; b", page)
+
+    def test_a_tally_a_run_recorded_is_rendered_as_a_number(self) -> None:
+        # The routing card reads `per_skill` straight out of the file, and
+        # `_card` renders `tier.stats` raw so the figures can carry their
+        # `<b>`. Every other value on the page is escaped; this class is
+        # what says so, and it had nothing on the aggregate path.
+        summary = {
+            "meta": {"model": "opus", "skills": ["demo"]},
+            "totals": {"cases": "<script>alert(1)</script>", "graded": 1},
+            "per_skill": {"demo": {"expected": "<img src=x onerror=alert(1)>",
+                                   "correct": 1, "fired_when_not_expected": 0,
+                                   "recall": None}},
+            "confusion": {}, "cases": [],
+        }
+        runs = {report.ROUTING: (Path("routing-20260101-000000.json"), summary)}
+        page = report.build("demo", runs)
+        self.assertNotIn("<script>alert(1)</script>", page)
+        self.assertNotIn("<img src=x", page)
+        # Not merely escaped: a tally that is not a number is not one, and
+        # the card says 0 rather than printing someone else's string.
+        self.assertIn("<b>0</b> of its own prompts graded",
+                      report.tier_for(report.ROUTING, runs, "demo").stats)
+
+    def test_the_tallies_on_the_raw_card_line_are_all_numbers(self) -> None:
+        # `expected` real, so the card takes the "N of M own prompts
+        # correct" branch and the other two tallies render. `false_fires` is
+        # the one that goes onto that raw line unconditionally, and the
+        # fixture above never reaches it.
+        summary = {
+            "meta": {"model": "opus", "skills": ["demo"]},
+            "totals": {"cases": 2, "graded": 2},
+            "per_skill": {"demo": {"expected": 2, "correct": "<img src=x onerror=alert(1)>",
+                                   "fired_when_not_expected": "<svg onload=alert(2)>",
+                                   "recall": None}},
+            "confusion": {}, "cases": [],
+        }
+        runs = {report.ROUTING: (Path("routing-20260101-000000.json"), summary)}
+        tier = report.tier_for(report.ROUTING, runs, "demo")
+        self.assertEqual(tier.stats, ["<b>0</b> of 2 own prompts correct",
+                                      "<b>0</b> false fires"])
+        page = report.build("demo", runs)
+        self.assertNotIn("<img src=x", page)
+        self.assertNotIn("<svg onload=", page)
+
+    def test_a_tally_that_is_not_a_number_does_not_hide_a_finding(self) -> None:
+        # `findings()` compares `expected` against 0, and a string loses
+        # that comparison silently, taking the row off the page.
+        summary = {
+            "meta": {"model": "opus", "skills": ["demo"]},
+            "totals": {"cases": 3, "graded": 3},
+            "per_skill": {"demo": {"expected": "nonsense", "correct": 0,
+                                   "fired_when_not_expected": 0, "recall": None}},
+            "confusion": {}, "cases": [],
+        }
+        runs = {report.ROUTING: (Path("routing-20260101-000000.json"), summary)}
+        tiers = {t: report.tier_for(t, runs, "demo") for t in report.TIERS}
+        self.assertIn("No prompt this skill owns was graded",
+                      [f.title for f in report.findings(tiers, "demo")])
+
+    def test_a_check_message_is_escaped(self) -> None:
+        page = report.render("demo", _tiers("demo", structural=_structural_run(
+            [_record("skill.name_present", "demo", checks.FAILED,
+                     "<iframe src=evil></iframe>")])))
+        self.assertNotIn("<iframe", page)
+        self.assertIn("&lt;iframe", page)
+
+
+class TestTheCommandRendersAndGradesNothing(unittest.TestCase):
+    """`report` reads runs. It spends nothing and fails on nothing it reads."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.runs = self.root / ".skillgauge" / "runs"
+        self.runs.mkdir(parents=True)
+        previous = config.use(None)
+        self.addCleanup(config.use, previous)
+
+    def _write(self, name, summary):
+        path = self.runs / name
+        path.write_text(json.dumps(summary), encoding="utf-8")
+        return path
+
+    def _run(self, *flags):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = cli.main(["--repo", str(self.root), "report", *flags])
+        return code, stdout.getvalue() + stderr.getvalue()
+
+    def test_a_failing_run_still_renders_and_exits_zero(self) -> None:
+        # The page reports the failure; it is not itself one. A CI step that
+        # renders the artifact should not fail twice over the same thing the
+        # grading step already failed on.
+        self._write("structural-20260101-000000.json", _structural_run(
+            [_record("skill.name_present", "demo", checks.FAILED, "no `name`")]))
+        code, out = self._run("--skill", "demo")
+        self.assertEqual(code, 0, out)
+        page = (self.root / ".skillgauge" / "reports" / "demo.html").read_text(encoding="utf-8")
+        self.assertIn("FAILED", page)
+
+    def test_every_skill_the_runs_name_gets_a_page(self) -> None:
+        self._write("structural-20260101-000000.json", _structural_run([
+            _record("skill.name_present", "one", checks.PASSED),
+            _record("skill.name_present", "two", checks.PASSED),
+        ]))
+        code, out = self._run()
+        self.assertEqual(code, 0, out)
+        written = sorted(p.name for p in (self.root / ".skillgauge" / "reports").iterdir())
+        self.assertEqual(written, ["one.html", "two.html"])
+
+    def test_a_skill_name_cannot_walk_out_of_the_output_directory(self) -> None:
+        # The names can come out of a downloaded artifact, which is the whole
+        # point of being able to render one. This used to write the file
+        # wherever the name pointed and report success.
+        self._write("structural-20260101-000000.json", _structural_run(
+            [_record("skill.name_present", "../../pwned", checks.PASSED)]))
+        code, out = self._run()
+        self.assertEqual(code, 1)
+        self.assertIn("not a usable skill name", out)
+        self.assertFalse((self.root.parent / "pwned.html").exists())
+
+    def test_one_bad_name_does_not_silently_drop_the_skills_after_it(self) -> None:
+        # Refusing from inside the write loop left every skill sorting after
+        # the bad one unwritten and unmentioned. All names are checked before
+        # the first file is written now, and the message names them.
+        self._write("structural-20260101-000000.json", _structural_run([
+            _record("skill.name_present", "../../pwned", checks.PASSED),
+            _record("skill.name_present", "zz-good-skill", checks.PASSED),
+        ]))
+        code, out = self._run()
+        self.assertEqual(code, 1)
+        self.assertIn("../../pwned", out)
+        self.assertFalse((self.root / ".skillgauge" / "reports").exists())
+
+    def test_a_name_that_could_not_be_a_file_is_refused_rather_than_crashing(self) -> None:
+        # A NUL byte passed the separator guard and reached `write_text`,
+        # which raises `ValueError` that nothing catches.
+        self._write("structural-20260101-000000.json", _structural_run(
+            [_record("skill.name_present", "evil\x00name", checks.PASSED)]))
+        code, out = self._run()
+        self.assertEqual(code, 1)
+        self.assertIn("not a usable skill name", out)
+
+    def test_a_name_made_of_dots_is_not_turned_into_a_file(self) -> None:
+        # `Path("..").name == ".."`, so it cleared the separator guard and
+        # wrote `...html` -- contained, but a file nobody can map back to a
+        # skill, which is the bug the empty-name fix was about.
+        self._write("structural-20260101-000000.json", _structural_run(
+            [_record("skill.name_present", "..", checks.PASSED)]))
+        code, out = self._run()
+        self.assertEqual(code, 1)
+        self.assertIn("not a usable skill name", out)
+
+    def test_an_empty_name_in_a_run_does_not_become_a_hidden_file(self) -> None:
+        summary = _structural_run([_record("skill.name_present", "demo", checks.PASSED)])
+        summary["per_skill"][""] = {"records": 0, "passed": 0, "failed": 0, "incomplete": 0}
+        self._write("structural-20260101-000000.json", summary)
+        code, out = self._run()
+        self.assertEqual(code, 0, out)
+        written = sorted(p.name for p in (self.root / ".skillgauge" / "reports").iterdir())
+        self.assertEqual(written, ["demo.html"])
+
+    def test_which_tiers_were_found_is_said_before_the_page_is_opened(self) -> None:
+        self._write("structural-20260101-000000.json", _structural_run(
+            [_record("skill.name_present", "demo", checks.PASSED)]))
+        _, out = self._run("--skill", "demo")
+        self.assertIn("structural: ", out)
+        self.assertIn("routing: no run found", out)
+        self.assertIn("behavioral: no run found", out)
+
+    def test_nothing_to_read_is_refused_rather_than_rendered_empty(self) -> None:
+        code, out = self._run("--skill", "demo")
+        self.assertEqual(code, 1)
+        self.assertIn("no runs found", out)
+
+    def test_a_missing_run_file_is_named(self) -> None:
+        code, out = self._run("--run", str(self.root / "nope.json"))
+        self.assertEqual(code, 1)
+        self.assertIn("no such run file", out)
+
+    def test_one_output_file_cannot_hold_several_skills(self) -> None:
+        self._write("structural-20260101-000000.json", _structural_run([
+            _record("skill.name_present", "one", checks.PASSED),
+            _record("skill.name_present", "two", checks.PASSED),
+        ]))
+        code, out = self._run("--output", str(self.root / "all.html"))
+        self.assertEqual(code, 1)
+        self.assertIn("2 skills would be written", out)
+
+    def test_a_named_file_takes_the_single_skill_asked_for(self) -> None:
+        self._write("structural-20260101-000000.json", _structural_run(
+            [_record("skill.name_present", "demo", checks.PASSED)]))
+        target = self.root / "out" / "demo.html"
+        code, out = self._run("--skill", "demo", "--output", str(target))
+        self.assertEqual(code, 0, out)
+        self.assertIn("Skill Report: demo", target.read_text(encoding="utf-8"))
+
+    def test_a_staleness_run_alone_is_enough_to_render(self) -> None:
+        # It used to be dropped as "not a skillgauge run", and with another
+        # tier present the page told the author to go and spend money on the
+        # behavioral run they had already paid for.
+        self._write("staleness-20260101-000000.json", _staleness_run(
+            [([_outcome("c", True, skill="demo")], [_outcome("c", False, skill="demo")])]))
+        code, out = self._run("--skill", "demo")
+        self.assertEqual(code, 0, out)
+        self.assertIn("behavioral: ", out)
+        page = (self.root / ".skillgauge" / "reports" / "demo.html").read_text(encoding="utf-8")
+        self.assertNotIn("No behavioral run was found", page)
+
+
+class TestTheStylesheetTravelsWithThePage(unittest.TestCase):
+    """One file, openable from a download, with nothing fetched."""
+
+    def test_the_css_is_inlined_rather_than_linked(self) -> None:
+        page = report.render("demo", _tiers("demo"))
+        self.assertIn("<style>", page)
+        self.assertNotIn("<link", page)
+        self.assertIn("--font-size-base", page)
+
+    def test_the_page_asks_the_network_for_nothing(self) -> None:
+        page = report.render("demo", _tiers("demo"))
+        for scheme in ("http://", "https://", "//cdn", "src="):
+            self.assertNotIn(scheme, page)
+
+    def test_every_class_the_renderer_emits_is_styled(self) -> None:
+        # Across the states that emit different classes, not one page. The
+        # single-configuration version of this left `fail`, `g-fail`,
+        # `plain`, `bad`, `warn`, `id`, `check-why` and `crumb` unchecked.
+        css = report.stylesheet()
+        guard = {"kind": "unexpected_behavior", "expectation": "no sudo",
+                 "passed": False, "detail": "ran sudo"}
+        pages = [
+            report.render("demo", _tiers("demo"), repo="amd/skills"),
+            report.render("demo", _tiers(
+                "demo",
+                structural=_structural_run([
+                    _record("skill.name_present", "demo", checks.FAILED, "no `name`"),
+                    _record("skill.body_length", "demo", checks.INCOMPLETE, "unanswerable"),
+                    _record("skill.description_present", "demo", checks.PASSED),
+                ]),
+                routing=_routing_run([
+                    _routing_outcome("c1", None, "demo", "false_trigger", False),
+                    _routing_outcome("c2", "demo", None, "error", False, error="504"),
+                ]),
+                behavioral=_behavioral_run([
+                    _behavioral_case("b1", "demo", False, checks_=[guard]),
+                ])), repo="amd/skills"),
+            report.render("demo", _tiers("demo", behavioral=_staleness_run(
+                [([_outcome("c", True, skill="demo")],
+                  [_outcome("c", True, skill="demo")])]))),
+        ]
+        names = {n for page in pages
+                 for group in re.findall(r'class="([^"]+)"', page)
+                 for n in group.split()}
+        missing = sorted(n for n in names if f".{n}" not in css)
+        self.assertEqual(missing, [], f"unstyled: {missing}")
+        # The sweep is only worth anything if it reached the states the one
+        # before it missed.
+        self.assertTrue({"fail", "g-fail", "warn", "crumb", "id"} <= names)
 
 
 if __name__ == "__main__":

@@ -66,8 +66,14 @@ Usage::
     # the same, from a list of paths worked out some other way
     git diff --name-only BASE...HEAD | skillgauge select --changed
 
+    # those runs as one HTML page per skill. Renders only: no agent, no
+    # tokens, and an old run re-renders into the page it would have given then
+    skillgauge report --skill serving-llms-on-epyc
+
 Reports go to stdout as markdown, to ``$GITHUB_STEP_SUMMARY`` under Actions,
 and to a JSON artifact under ``.skillgauge/runs/`` in the repo under test.
+``report`` is the fourth view of the same artifact: one page per skill,
+holding all three tiers, with any tier that did not run named as absent.
 """
 
 from __future__ import annotations
@@ -89,6 +95,7 @@ from . import (
     engine,
     envvars,
     references,
+    report,
     routing,
     staleness,
     structure,
@@ -739,6 +746,116 @@ def cmd_list_skills(args: argparse.Namespace) -> int:
 def cmd_template(args: argparse.Namespace) -> int:
     """Print the dataset template a new skill starts from."""
     sys.stdout.write(datasets.TEMPLATE.read_text(encoding="utf-8"))
+    return 0
+
+
+REPORTS_DIRNAME = Path(".skillgauge") / "reports"
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    """Render runs already on disk as one HTML page per skill.
+
+    The only command here that grades nothing. Nothing a run *found* can fail
+    it: the page reports a failure, it is not itself one, and a CI step that
+    renders the artifact should not fail twice for the reason the grading
+    step already failed once. It exits 1 only when it cannot do its own job
+    -- nothing to read, nothing naming a skill, one output file asked to
+    hold several skills, or a name it will not turn into a filename -- and
+    every one of those is settled before the first page is written, so a run
+    that exits 1 has written nothing at all.
+    """
+    root = config.active().root
+    if args.run:
+        paths = [Path(name).expanduser() for name in args.run]
+        missing = [str(path) for path in paths if not path.is_file()]
+        if missing:
+            print(f"[report] no such run file: {', '.join(missing)}", file=sys.stderr)
+            return 1
+    else:
+        paths = report.discover(root / RUNS_DIRNAME)
+        if not paths:
+            print(
+                f"[report] no runs found under {root / RUNS_DIRNAME}. Run "
+                "`skillgauge structural` (free) or a graded command first.",
+                file=sys.stderr,
+            )
+            return 1
+
+    runs = report.collect(paths)
+    if not runs:
+        print(
+            f"[report] none of the {len(paths)} file(s) given is a skillgauge run.",
+            file=sys.stderr,
+        )
+        return 1
+
+    named = [name.strip() for name in (args.skill or "").split(",") if name.strip()]
+    skills = named or report.skills_in(runs)
+    if not skills:
+        print(
+            "[report] the runs name no skill. Nothing to write a page about.",
+            file=sys.stderr,
+        )
+        return 1
+
+    for tier in report.TIERS:
+        if tier in runs:
+            print(f"[report] {tier}: {runs[tier][0]}")
+        else:
+            # Said on the way in as well as on the page. A reader who meant to
+            # render three tiers and gets two should not have to open the HTML
+            # to find out which one is missing.
+            print(f"[report] {tier}: no run found")
+
+    target = Path(args.output).expanduser() if args.output else root / REPORTS_DIRNAME
+    single = target.suffix.lower() == ".html"
+    if single and len(skills) > 1:
+        print(
+            f"[report] --output names one file but {len(skills)} skills would be "
+            "written. Narrow it with --skill, or give a directory.",
+            file=sys.stderr,
+        )
+        return 1
+
+    # Every name checked before the first file is written, not as each one
+    # comes up. Refusing from inside the loop left the skills sorting after
+    # the bad one unwritten and unmentioned, which is a worse answer than
+    # either writing them all or writing none.
+    #
+    # A skill name becomes a filename here, and the names can come out of a
+    # run file downloaded from somewhere -- that is the point of being able
+    # to render an artifact. `../../x` would otherwise be written wherever it
+    # pointed, creating directories on the way, and report a success.
+    # Refused rather than slugged: a name that cannot be a folder in a repo
+    # is not a skill this run should be writing a page for, and quietly
+    # renaming it would hide which one it was.
+    if not single:
+        unusable = [
+            name
+            for name in skills
+            if not name.strip()
+            or name.startswith(".")
+            or set(name) & {"/", "\\", ":", "\x00"}
+            or Path(name).name != name
+        ]
+        if unusable:
+            print(
+                f"[report] not a usable skill name: {', '.join(repr(n) for n in unusable)}. "
+                "Nothing was written. Name the skills to render with --skill, or render "
+                "a single page with --output NAME.html.",
+                file=sys.stderr,
+            )
+            return 1
+
+    written = []
+    for skill in skills:
+        page = report.build(skill, runs, repo=args.label)
+        out = target if single else target / f"{skill}.html"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(page, encoding="utf-8")
+        written.append(out)
+        print(f"[report] {skill}: {out}")
+    print(f"[report] {len(written)} page(s) written.")
     return 0
 
 
@@ -2145,6 +2262,57 @@ def build_parser() -> argparse.ArgumentParser:
         "template", help="Print the dataset template a new skill starts from."
     )
     template_parser.set_defaults(handler=cmd_template)
+
+    report_parser = commands.add_parser(
+        "report",
+        help="Render runs already on disk as one HTML page per skill.",
+        description=(
+            "Read the JSON a run left behind and write a self-contained HTML page "
+            "per skill: structural, routing and behavioral together, with any tier "
+            "that did not run named as absent rather than left out. Renders only -- "
+            "it runs no agent and spends nothing, so an old run can be re-rendered."
+        ),
+    )
+    # No `--skills-dir`: this command never reads the repo. Which skills it
+    # has a page for comes out of the run files, which is what lets a report
+    # be built from a downloaded artifact on a machine with no checkout.
+    report_parser.add_argument(
+        "--skill",
+        default="",
+        help=(
+            "Comma-separated skill names to write a page for. Default: every "
+            "skill the runs have anything to say about."
+        ),
+    )
+    report_parser.add_argument(
+        "--run",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help=(
+            "A run JSON to read. Repeatable. Defaults to the newest of each tier "
+            "under .skillgauge/runs."
+        ),
+    )
+    report_parser.add_argument(
+        "--output",
+        default="",
+        metavar="PATH",
+        help=(
+            "Where to write. A directory takes one file per skill; a path ending "
+            "in .html takes a single skill's page. Defaults to .skillgauge/reports."
+        ),
+    )
+    # Not `--repo`: the global flag of that name is the checkout to read, and
+    # a subcommand redefining it would quietly take the root out of
+    # `_configure`'s hands for this command alone.
+    report_parser.add_argument(
+        "--label",
+        default="",
+        metavar="NAME",
+        help="Shown above the skill name on the page, e.g. amd/skills.",
+    )
+    report_parser.set_defaults(handler=cmd_report)
 
     return parser
 
