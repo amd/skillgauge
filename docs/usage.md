@@ -323,7 +323,7 @@ downstream can read a verdict off a run that was not asked for one. `meta`
 records the number asked for, so a reader of the artifact is told rather than
 left to infer it.
 
-A repeated run still fails if every attempt errored. That is not a threshold
+A run fails if every attempt errored, repeated or not. That is not a threshold
 question: a run that graded nothing has measured nothing, whatever the bar
 would have been.
 

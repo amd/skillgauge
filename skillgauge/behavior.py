@@ -126,6 +126,11 @@ def summarize(outcomes: list[BehaviorOutcome], meta: dict, *, repeated: bool = F
         emitting a duplicate -- is read conservatively instead of counting a
         failure as a pass. Comparing a count of passing *outcomes* against a
         count of distinct *cases* was how a failing suite reached exit 0.
+
+        The `attempts` guard is unreachable today, because a row only exists
+        where an outcome made one. It is kept because without it a row that
+        somehow had none would satisfy `0 == 0` and count as a pass, which
+        is the one direction this must never fail in.
         """
         return sum(1 for r in subset if r["attempts"] and r["passed"] == r["attempts"])
 
