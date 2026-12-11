@@ -31,6 +31,7 @@ import runpy
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import threading
 import time
 import types
@@ -11200,6 +11201,303 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
         self.assertIn("must be a mapping", bad.error)
         self.assertFalse(bad.degraded)
         self.assertEqual(ran, ["claude-code-good"])
+
+
+# ---------------------------------------------------------------------------
+# `behavioral --attempts`
+# ---------------------------------------------------------------------------
+
+
+def _attempt(case_id, passed, attempt=1, *, skill="demo", error=None):
+    """One behavioral outcome, as one attempt at a case."""
+    return behavior.BehaviorOutcome(
+        id=case_id, skill=skill, prompt="p", passed=passed, elapsed_s=1.0,
+        attempt=attempt, error=error,
+        checks=[{"kind": "expected_behavior", "expectation": "do the thing",
+                 "passed": passed, "detail": ""}],
+    )
+
+
+class TestARunWithoutRepeatsReportsAsItAlwaysHas(unittest.TestCase):
+    """The flag defaults off, and off has to mean unchanged.
+
+    Every caller of this command today runs one attempt per case, so a shape
+    that shifted under them would be this change breaking CI to add something
+    nobody asked for yet.
+    """
+
+    def _summary(self):
+        return behavior.summarize(
+            [_attempt("a", True), _attempt("b", False)],
+            {"model": "opus", "effort": "high"},
+        )
+
+    def test_the_verdict_is_still_there_and_still_means_what_it_meant(self) -> None:
+        totals = self._summary()["totals"]
+        self.assertEqual(totals["passed"], 1)
+        self.assertEqual(totals["cases"], 2)
+
+    def test_the_report_reads_as_before(self) -> None:
+        # The whole string, not a line of it. Three `assertIn`s survive any
+        # change to the isolation note, the failure table or the ordering,
+        # which is most of what a reader of this report actually sees.
+        self.assertEqual(behavior.render_markdown(self._summary()), textwrap.dedent("""\
+            ## Skill behavioral
+
+            **1/2 cases passed** (1/2 individual expectations) on `opus` (effort `high`).
+
+
+
+            | Skill | Cases | Passed | Expectations | Met |
+            | --- | --- | --- | --- | --- |
+            | `demo` | 2 | 1 | 2 | 1 |
+
+            ### Unmet expectations
+
+            | Case | Kind | Expectation | Detail |
+            | --- | --- | --- | --- |
+            | `b` | expected_behavior | do the thing |  |
+            """))
+
+    def test_one_attempt_per_case_counts_cases_and_attempts_the_same(self) -> None:
+        totals = self._summary()["totals"]
+        self.assertEqual(totals["attempts"], totals["cases"])
+
+
+class TestARepeatedRunCountsCasesApartFromAttempts(unittest.TestCase):
+    """One case run three times is one case, not three.
+
+    Counting the attempts as cases is how a repeated run reads as a larger
+    suite that mostly passed: three attempts at one broken case would report
+    as "2/3 cases passed" with nothing saying the three were the same case.
+    """
+
+    def _summary(self):
+        return behavior.summarize(
+            [_attempt("a", True, 1), _attempt("a", False, 2), _attempt("a", True, 3)],
+            {"model": "opus", "effort": "high"},
+            repeated=True,
+        )
+
+    def test_the_case_is_counted_once(self) -> None:
+        totals = self._summary()["totals"]
+        self.assertEqual(totals["cases"], 1)
+        self.assertEqual(totals["attempts"], 3)
+
+    def test_how_many_attempts_passed_is_reported_per_case(self) -> None:
+        self.assertEqual(
+            self._summary()["per_case"],
+            [{"id": "a", "skill": "demo", "attempts": 3, "passed": 2, "errors": 0}],
+        )
+
+    def test_the_report_says_two_of_three_rather_than_a_verdict(self) -> None:
+        report = behavior.render_markdown(self._summary())
+        self.assertIn("2/3 attempts passed", report)
+        self.assertIn("| `a` | `demo` | 3 | 2 | 0 |", report)
+        self.assertNotIn("cases passed", report)
+
+    def test_an_attempt_that_errored_is_counted_as_its_own_thing(self) -> None:
+        summary = behavior.summarize(
+            [_attempt("a", True, 1), _attempt("a", False, 2, error="API Error: 504")],
+            {"model": "opus", "effort": "high"},
+            repeated=True,
+        )
+        self.assertEqual(summary["per_case"], [{"id": "a", "skill": "demo",
+                                                "attempts": 2, "passed": 1, "errors": 1}])
+
+    def test_each_skill_reports_its_cases_and_its_attempts(self) -> None:
+        summary = behavior.summarize(
+            [_attempt("a", True, 1), _attempt("a", False, 2),
+             _attempt("b", True, 1, skill="other")],
+            {"model": "opus", "effort": "high"},
+            repeated=True,
+        )
+        self.assertEqual(summary["per_skill"]["demo"]["cases"], 1)
+        self.assertEqual(summary["per_skill"]["demo"]["attempts"], 2)
+        self.assertEqual(summary["per_skill"]["other"]["cases"], 1)
+
+
+class TestWhetherARunWasRepeatedIsToldNotGuessed(unittest.TestCase):
+    """The caller holds the fact; reading it off the outcomes was a proxy.
+
+    It was wrong in both directions. A list holding a case twice for any
+    other reason read as a repeated run and withdrew the verdict from a run
+    that had reached one; and a repeated run that collapsed before it ran
+    emits one outcome per case, so it read as a single run and reported a
+    verdict it had not earned.
+    """
+
+    def test_a_case_listed_twice_does_not_withdraw_the_verdict(self) -> None:
+        # `--skill demo,demo` used to load every case once per name. The
+        # suite below has a failing case in it and must still fail.
+        summary = behavior.summarize(
+            [_attempt("c1", True), _attempt("c2", False),
+             _attempt("c1", True), _attempt("c2", False)],
+            {"model": "opus", "effort": "high"},
+        )
+        totals = summary["totals"]
+        self.assertIn("passed", totals)
+        self.assertNotEqual(totals["passed"], totals["cases"])
+
+    def test_naming_a_skill_twice_runs_it_once(self) -> None:
+        with mock.patch.object(datasets, "skills_with_datasets", lambda: ["demo", "other"]):
+            self.assertEqual(cli._selected_skills("demo,demo"), ["demo"])
+            self.assertEqual(cli._selected_skills("other,demo,other"), ["other", "demo"])
+
+    def test_a_repeated_run_that_collapsed_still_reaches_no_verdict(self) -> None:
+        # The error paths emit one outcome per case whatever was asked for,
+        # so the outcome list alone cannot tell this from a single run.
+        summary = behavior.summarize(
+            [_attempt("a", False), _attempt("b", False)],
+            {"model": "opus", "effort": "high"},
+            repeated=True,
+        )
+        self.assertNotIn("passed", summary["totals"])
+
+    def test_a_case_counts_once_per_skill_that_owns_it(self) -> None:
+        # Two skills sharing an id used to collapse into one row credited
+        # to whichever came first, and the green run that produced it
+        # exited 1.
+        summary = behavior.summarize(
+            [_attempt("shared", True, skill="a"), _attempt("shared", True, skill="b")],
+            {"model": "opus", "effort": "high"},
+        )
+        self.assertEqual(summary["totals"]["cases"], 2)
+        self.assertEqual(summary["totals"]["passed"], 2)
+        self.assertEqual(sorted(r["skill"] for r in summary["per_case"]), ["a", "b"])
+
+    def test_what_was_asked_for_is_recorded_on_the_run(self) -> None:
+        captured: list = []
+        with mock.patch.object(cli, "_prepare_graded_run", lambda args: ["demo"]), \
+                mock.patch.object(cli, "_gradable_cases", lambda args, skills: ["case"]), \
+                mock.patch.object(cli, "_run_behavioral",
+                                  lambda args, skills, gradable: [_attempt("a", True)]), \
+                mock.patch.object(cli, "_fail_if_expired", lambda: None), \
+                mock.patch.object(cli, "_write_report", lambda s, r, a, l: captured.append(s)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            cli.cmd_behavioral(argparse.Namespace(
+                attempts=1, model="opus", effort="high", extended=True, timeout=0.0,
+                engine="claude-code-no-sandbox", skill="demo", output="", summary="",
+            ))
+        self.assertEqual(captured[0]["meta"]["attempts"], 1)
+
+
+class TestARepeatedRunReachesNoVerdict(unittest.TestCase):
+    """Whether two of three is a pass is not a question this command answers.
+
+    Left in, the old comparison would have answered it by accident: `passed`
+    against `cases` with repeats in the run means every attempt of every case
+    must pass, which is the strictest rule available and one nobody chose.
+    """
+
+    def test_no_verdict_is_recorded_for_a_repeated_run(self) -> None:
+        summary = behavior.summarize(
+            [_attempt("a", True, 1), _attempt("a", False, 2)],
+            {"model": "opus", "effort": "high"},
+            repeated=True,
+        )
+        self.assertNotIn("passed", summary["totals"])
+        self.assertNotIn("passed", summary["per_skill"]["demo"])
+
+    def test_the_report_says_it_is_not_gating(self) -> None:
+        report = behavior.render_markdown(behavior.summarize(
+            [_attempt("a", True, 1), _attempt("a", False, 2)],
+            {"model": "opus", "effort": "high"},
+            repeated=True,
+        ))
+        self.assertIn("nothing is concluded from it", report)
+
+    def test_a_repeated_run_does_not_fail_the_command(self) -> None:
+        # Not "it passes": it reports. A run that reached no verdict must not
+        # be turned into one by the exit code either.
+        with mock.patch.object(cli, "_prepare_graded_run", lambda args: ["demo"]), \
+                mock.patch.object(cli, "_gradable_cases", lambda args, skills: ["case"]), \
+                mock.patch.object(cli, "_run_behavioral",
+                                  lambda args, skills, gradable: [
+                                      _attempt("a", True, 1), _attempt("a", False, 2)]), \
+                mock.patch.object(cli, "_write_report", lambda *a, **k: Path("x.json")), \
+                mock.patch.object(cli, "_fail_if_expired", lambda: None), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            code = cli.cmd_behavioral(argparse.Namespace(
+                attempts=2, model="opus", effort="high", extended=True,
+                timeout=0.0, engine="claude-code-no-sandbox", skill="demo",
+                output="", summary="",
+            ))
+        self.assertEqual(code, 0)
+        self.assertIn("does not gate", out.getvalue())
+
+    def test_a_single_run_still_fails_on_a_failing_case(self) -> None:
+        with mock.patch.object(cli, "_prepare_graded_run", lambda args: ["demo"]), \
+                mock.patch.object(cli, "_gradable_cases", lambda args, skills: ["case"]), \
+                mock.patch.object(cli, "_run_behavioral",
+                                  lambda args, skills, gradable: [_attempt("a", False)]), \
+                mock.patch.object(cli, "_write_report", lambda *a, **k: Path("x.json")), \
+                mock.patch.object(cli, "_fail_if_expired", lambda: None), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = cli.cmd_behavioral(argparse.Namespace(
+                attempts=1, model="opus", effort="high", extended=True,
+                timeout=0.0, engine="claude-code-no-sandbox", skill="demo",
+                output="", summary="",
+            ))
+        self.assertEqual(code, 1)
+
+    def test_asking_for_no_attempts_is_refused(self) -> None:
+        for asked in (0, -1):
+            with self.subTest(attempts=asked), self.assertRaises(SystemExit) as raised:
+                cli.cmd_behavioral(argparse.Namespace(attempts=asked))
+            self.assertIn("would run nothing", str(raised.exception))
+
+    def test_a_run_where_every_attempt_errored_is_not_reported_as_fine(self) -> None:
+        # Not a threshold question, so not covered by the scope limit: a run
+        # that graded nothing has measured nothing, and `routing_gate` draws
+        # the same line.
+        with mock.patch.object(cli, "_prepare_graded_run", lambda args: ["demo"]), \
+                mock.patch.object(cli, "_gradable_cases", lambda args, skills: ["case"]), \
+                mock.patch.object(cli, "_run_behavioral",
+                                  lambda args, skills, gradable: [
+                                      _attempt("a", False, 1, error="API Error: 504"),
+                                      _attempt("a", False, 2, error="API Error: 504")]), \
+                mock.patch.object(cli, "_write_report", lambda *a, **k: Path("x.json")), \
+                mock.patch.object(cli, "_fail_if_expired", lambda: None), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            code = cli.cmd_behavioral(argparse.Namespace(
+                attempts=2, model="opus", effort="high", extended=True, timeout=0.0,
+                engine="claude-code-no-sandbox", skill="demo", output="", summary="",
+            ))
+        self.assertEqual(code, 1)
+        self.assertIn("nothing was measured", err.getvalue())
+
+    def test_a_run_of_no_cases_summarises_without_falling_over(self) -> None:
+        summary = behavior.summarize([], {"model": "opus", "effort": "high"})
+        self.assertEqual(summary["per_case"], [])
+        self.assertEqual(summary["totals"]["cases"], 0)
+        self.assertEqual(summary["totals"]["passed"], 0)
+
+    def test_a_single_attempt_that_errored_is_not_a_passed_case(self) -> None:
+        # `error` set forces `passed` false at both construction sites, so
+        # "every attempt passed" can never be met by an attempt that was
+        # never graded. Asserted here rather than relied on.
+        summary = behavior.summarize(
+            [_attempt("a", False, error="API Error: 504")],
+            {"model": "opus", "effort": "high"},
+        )
+        self.assertEqual(summary["totals"]["passed"], 0)
+        self.assertEqual(summary["per_case"][0]["errors"], 1)
+
+    def test_a_repeated_failure_table_says_which_attempt(self) -> None:
+        # Three samples of one case otherwise render as three byte-identical
+        # rows, which reads as a bug in the table rather than three runs.
+        report = behavior.render_markdown(behavior.summarize(
+            [_attempt("a", False, 1), _attempt("a", False, 2)],
+            {"model": "opus", "effort": "high"},
+            repeated=True,
+        ))
+        self.assertIn("| Case | Attempt | Kind | Expectation | Detail |", report)
+        self.assertIn("| `a` | 1 | expected_behavior", report)
+        self.assertIn("| `a` | 2 | expected_behavior", report)
+
+
 
 
 if __name__ == "__main__":
