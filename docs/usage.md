@@ -429,7 +429,7 @@ reports are identical whichever you pick.
 
 | `--engine` | Where it runs | Needs |
 | --- | --- | --- |
-| `host` (default) | the host, under `inspect_ai` | the harness's CLI on `PATH` |
+| `host` (default) | the host, under `inspect_ai` | `skillgauge[inspect]` and the harness's CLI on `PATH` |
 | `sandbox` | a container, via `inspect_swe` | `skillgauge[verify]`, Linux only, and a harness with a sandboxed leg |
 
 `claude-code-no-sandbox` and `claude-code` are the older spellings of `host` and
@@ -519,8 +519,11 @@ the same numbers with none of the isolation.
 
 Podman needs three things, and each was discovered by the next one failing:
 
-* `pip install 'skillgauge[podman]'`. The provider is registered by a separate
-  package through an entry point, so the podman binary alone is not enough.
+* `pip install 'skillgauge[podman]'`, or `uv tool install --force
+  --native-tls 'skillgauge[podman]'` if that is how you installed it -- pip
+  cannot reach a tool environment uv made, and vice versa. The provider is
+  registered by a separate package through an entry point, so the podman
+  binary alone is not enough.
 * `podman-compose`, and `INSPECT_PODMAN_COMPOSE=podman-compose`. Bare
   `podman compose` is a shim that delegates to whichever compose provider it
   finds, which on a host that also has Docker is Docker's -- and that then
