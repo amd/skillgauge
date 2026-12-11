@@ -519,8 +519,11 @@ the same numbers with none of the isolation.
 
 Podman needs three things, and each was discovered by the next one failing:
 
-* `pip install 'skillgauge[podman]'`. The provider is registered by a separate
-  package through an entry point, so the podman binary alone is not enough.
+* `pip install 'skillgauge[podman]'`, or `uv tool install --force
+  --native-tls 'skillgauge[podman]'` if that is how you installed it -- pip
+  cannot reach a tool environment uv made, and vice versa. The provider is
+  registered by a separate package through an entry point, so the podman
+  binary alone is not enough.
 * `podman-compose`, and `INSPECT_PODMAN_COMPOSE=podman-compose`. Bare
   `podman compose` is a shim that delegates to whichever compose provider it
   finds, which on a host that also has Docker is Docker's -- and that then

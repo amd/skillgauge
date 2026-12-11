@@ -3160,10 +3160,9 @@ class TestEveryInstallHintNamesThePackage(unittest.TestCase):
             install_module.install_command("podman"),
         )
         self.assertEqual(
-            "uv tool install --force 'skillgauge[podman]'",
+            "uv tool install --force --native-tls 'skillgauge[podman]'",
             install_module.tool_command("podman"),
         )
-        self.assertNotIn("[", install_module.install_command())
         # pip installs a missing extra against a package it already has, and
         # forcing it would replace an editable checkout with the index wheel.
         # `uv tool install` does need telling, or it reports success and

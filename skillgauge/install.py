@@ -29,36 +29,47 @@ from __future__ import annotations
 PACKAGE = "skillgauge"
 
 
-def _named(extra: str | None) -> str:
-    # Quoted only where there is an extra: the brackets are shell glob
-    # characters, and a bare name needs no quoting to paste safely.
-    return f"'{PACKAGE}[{extra}]'" if extra else PACKAGE
+def _named(extra: str) -> str:
+    # Quoted because the brackets are shell glob characters.
+    return f"'{PACKAGE}[{extra}]'"
 
 
-def install_command(extra: str | None = None) -> str:
+def install_command(extra: str) -> str:
     """Add `extra` to an install made with pip.
 
     No `--force-reinstall`: pip installs a missing extra against a package it
     already has, and forcing it would replace an editable checkout with the
     wheel from the index, which is not what a contributor reading this wants.
+    An out-of-date pin is upgraded without `--upgrade`, because the extra
+    carries the version with it: measured against `inspect-swe==0.2.60`, this
+    line fetched 0.3.5 to satisfy `verify`'s `inspect-swe>=0.2.71`.
     """
     return f"pip install {_named(extra)}"
 
 
-def tool_command(extra: str | None = None) -> str:
+def tool_command(extra: str) -> str:
     """Add `extra` to an install made with `uv tool install`.
 
     `--force` because older uv leaves an installed tool alone when only the
     extra has changed, and reports success having done nothing. Recent uv
     (0.9.26 was measured) adds the extra without it, so the flag is belt and
     braces rather than the whole of why this works.
+
+    `--native-tls` because uv ships its own certificate bundle, which does not
+    carry the CA a TLS-inspecting corporate proxy signs with, and the install
+    then fails on a verification error that says nothing about proxies. The
+    README's first-install line carries it for the same reason; off such a
+    network the flag only tells uv to trust what the OS already trusts. It is
+    spelled `--native-tls` and not `--system-certs`: uv rejects the latter
+    outright as an unknown argument, which is how the README said it until
+    this change.
     """
-    return f"uv tool install --force {_named(extra)}"
+    return f"uv tool install --force --native-tls {_named(extra)}"
 
 
-def install_lines(extra: str | None = None, indent: str = "    ") -> str:
+def install_lines(extra: str) -> str:
     """Both routes, one per line, for a hint that stands on its own."""
     return (
-        f"{indent}{install_command(extra)}\n"
-        f"{indent}{tool_command(extra)}  # if that is how you installed it"
+        f"    {install_command(extra)}\n"
+        f"    {tool_command(extra)}  # if that is how you installed it"
     )

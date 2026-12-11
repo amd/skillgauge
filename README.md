@@ -59,7 +59,7 @@ All four read one dataset per skill, `<skill>/evals/evals.json`. How to write on
 Run from the root of the repo you want tested.
 
 ```bash
-uv tool install --system-certs 'skillgauge[inspect]'
+uv tool install --native-tls 'skillgauge[inspect]'
 
 skillgauge structural                        # no agent, no tokens
 skillgauge structural --external             # the same, plus checking external URLs
