@@ -722,10 +722,25 @@ def cmd_structural(args: argparse.Namespace) -> int:
         f"[evals] OK: {len(cases)} case(s) across {len(skills)} skill(s) "
         f"plus {len(datasets.load_shared_negatives())} shared negative(s)."
     )
-    print(
-        f"[evals] OK: {local} internal reference(s) across "
-        f"{len(markdown)} markdown file(s)."
-    )
+    # Off the record, for the reason the external line below is: a file
+    # nobody could open holds references nobody counted, and the internal
+    # checks over it are recorded incomplete. A console saying OK beside
+    # them counts what was legible and calls it what is there.
+    if any(
+        result.check in references.INTERNAL_CHECKS
+        and result.status == checks.INCOMPLETE
+        for result in results
+    ):
+        print(
+            f"[evals] {local} internal reference(s) across "
+            f"{len(markdown) - len(unreadable)} of {len(markdown)} markdown "
+            f"file(s): {len(unreadable)} would not open. See the JSON report."
+        )
+    else:
+        print(
+            f"[evals] OK: {local} internal reference(s) across "
+            f"{len(markdown)} markdown file(s)."
+        )
     if args.external:
         # Read off the record rather than restated beside it. The sweep
         # answers for the markdown this run could open and for no other, so a

@@ -4590,6 +4590,49 @@ class TestAReaderWhoStoppedReadingCostsTheRecordNotTheFindings(unittest.TestCase
             cli._write_report({"totals": {}}, "# report\n", args, "routing")
 
 
+class TestTheConsoleSaysOKOnlyForTheFilesItRead(unittest.TestCase):
+    """The internal-reference line, beside the records it stands for.
+
+    A markdown file that would not open records both internal checks as
+    incomplete. The line counting the references found used to say OK over
+    the top of that, which is the report and the console disagreeing about
+    one run in the same breath.
+    """
+
+    def setUp(self) -> None:
+        self.repo = Repo(self)
+        self.repo.skill("alpha", dataset=tier0_dataset("alpha"))
+        self.repo.activate()
+
+    def run_structural(self) -> str:
+        args = cli.build_parser().parse_args(
+            ["structural", "--output", str(self.repo.root / "r.json")]
+        )
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(
+            io.StringIO()
+        ):
+            self.assertEqual(cli.cmd_structural(args), 0)
+        return next(
+            row
+            for row in out.getvalue().splitlines()
+            if "internal reference(s)" in row
+        )
+
+    def test_a_file_that_would_not_open_takes_the_ok_off_the_line(self) -> None:
+        (self.repo.root / "alpha" / "notes.md").write_bytes(b"\xff\xfe# notes\x00")
+        line = self.run_structural()
+        self.assertNotIn("OK:", line)
+        self.assertIn("1 would not open", line)
+        self.assertIn("See the JSON report.", line)
+
+    def test_a_run_that_read_everything_still_says_ok(self) -> None:
+        (self.repo.root / "alpha" / "notes.md").write_text(
+            "# notes\n\nNothing linked.\n", encoding="utf-8"
+        )
+        self.assertIn("OK:", self.run_structural())
+
+
 class TestTheExternalSweepRecordsWhatItAskedAndWhatItDidNot(unittest.TestCase):
     """`--exclude-url`, which decides how much of the check was made.
 
