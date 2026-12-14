@@ -246,20 +246,21 @@ The same holds for a stdout that stops taking writes — a reader that closed th
 pipe, a device with no room, an `fd 1` closed before the process started. On a
 run that found something, the findings still reach stderr and the exit code is
 still 1. A run that found *nothing* has already printed its `[evals] OK:` lines
-by then, and ends the way it always has, which on `origin/main` is a traceback
-from the interpreter's own flush; that is unchanged here.
+by then, and ends with a traceback from the interpreter's own flush.
 
-A gate that *passes* leaves stdout exactly as it found it, so the graded report
-behind it — written strictly, because by then the run has been paid for — still
-fails loudly rather than vanishing. A gate that stops the run retires stdout,
-because nothing follows it.
+A gate that *passes* leaves stdout open exactly as it found it, so the graded
+report behind it — written strictly, because by then the run has been paid for
+— still fails loudly rather than vanishing. A gate that stops the run retires
+stdout, because nothing follows it.
 
-The findings are the point, and the record is how they are kept. This is
-the one place `structural` and the gate print something the same commands
-printed nothing of before they wrote a report at all. The exit code is
-unchanged, and so is every other line. The graded commands behave differently
-on purpose: by the time they write, a run has been paid for, so a failed write
-stops them rather than passing quietly.
+The findings are the point, and the record is how they are kept. The exit codes
+and the findings themselves are unchanged; stdout is not. `structural` prints
+the markdown report and a `[evals] JSON report:` line beneath its `[evals] OK:`
+lines, the gate prints that same line whether it passes or stops the run, and
+under `--external` the URL line says when the sweep covered only the prose the
+run could read. The graded commands behave differently on purpose: by the time
+they write, a run has been paid for, so a failed write stops them rather than
+passing quietly.
 
 One record per thing a check found, under `cases` — the same key routing,
 behavioral and staleness put their per-item list under, so a reader finds it in

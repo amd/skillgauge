@@ -1654,6 +1654,20 @@ class TestTheBodyLimitIsTheRepos(unittest.TestCase):
             [e for e in checks.failed(structure.skill_results("enormous-skill")) if "body is" in e], []
         )
 
+    def test_zero_leaves_no_per_skill_record_to_contradict_the_repo_wide_one(
+        self,
+    ) -> None:
+        # Read off the records rather than off the `body limit: off` line,
+        # which says the same thing whatever they hold. It did say it while
+        # every healthy skill carried a `passed` for `skill.body_length`
+        # beside the repo-wide record calling that check not requested: one
+        # check reading as both made and not made in a single report.
+        self._skill_with_body("enormous-skill", 5000)
+        self.repo.activate(max_body_lines=0)
+        records = [r for r in structure.results() if r.check == "skill.body_length"]
+        self.assertEqual([None], [r.skill for r in records])
+        self.assertEqual(checks.INCOMPLETE, records[0].status)
+
     def test_turning_it_off_leaves_the_format_limits_alone(self) -> None:
         """The point of the split: `0` is about length, not about the format."""
         folder = self.repo.skill("bad-skill", dataset=tier0_dataset("bad"))
@@ -3428,13 +3442,14 @@ class TestTheSummaryRefusesWhatItCannotCompare(unittest.TestCase):
             ],
             {},
         )
-        row = [
-            line
-            for line in checks.render_markdown(summary).splitlines()
-            if "skill.name_pattern" in line and "`a" in line
-        ][0]
-        self.assertIn("a\\|b", row)
-        self.assertNotIn("\n", row)
+        rendered = checks.render_markdown(summary)
+        # Asserted over the whole report rather than over one line of it. A
+        # row found by splitting on newlines cannot contain one, so a test
+        # that looked for a newline inside that row could not fail however
+        # `_cell` behaved: a message that still carried one would simply be
+        # read as two rows, and the assertion would pass against the first.
+        self.assertIn("`a\\|b` is not allowed.", rendered)
+        self.assertNotIn("\nallowed.", rendered)
 
 
 class TestACheckOverAWholeCorpusIsWithdrawnWhenPartOfItIsMissing(unittest.TestCase):

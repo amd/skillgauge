@@ -740,7 +740,7 @@ def structural_results(skills: list[str] | None = None) -> list[CheckResult]:
     # recorded as "no case id is used twice in the repo".
     #
     # Withdrawn rather than read. Reading it would be a different run from
-    # the one `origin/main` makes, and what this change owes is an honest
+    # the one this harness makes, and what the record owes is an honest
     # account of the run as it is.
     for skill in scope:
         if skill not in shipped and extended_dataset_path(skill).is_file():

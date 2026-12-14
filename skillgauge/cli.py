@@ -272,9 +272,9 @@ def _write_report(
         # `UnicodeEncodeError` as well, which is a `ValueError` and so slipped
         # past a catch for `OSError` alone. A stdout under a legacy encoding
         # cannot take a repo path with an accent in it, and the markdown
-        # carries the repo path -- so the report went down taking the
-        # findings with it, on a run `origin/main` reported normally because
-        # it printed no report at all.
+        # carries the repo path -- so the report goes down and takes the
+        # findings with it. It is a failure that only exists because there
+        # is now a report to print.
         if not tolerant:
             raise
         _stdout_closed()
@@ -297,8 +297,9 @@ def _say(line: str) -> None:
     `print` writes into Python's buffer and only meets the pipe when that
     buffer drains. If draining fails the bytes stay put, and the
     interpreter's own flush as it exits raises on them, prints `Exception
-    ignored` and forces status 120 -- so a gate that passed behind a
-    reader that had gone away ended a run `origin/main` ended at 0.
+    ignored` and forces status 120 -- so one line from a gate that
+    passed, behind a reader that had gone away, would end a run that has
+    nothing wrong with it at 120.
 
     Writing at the file descriptor skips the buffer, so a refused write
     refuses cleanly and there is nothing left to choke on later. The
@@ -354,10 +355,10 @@ def _stdout_closed() -> None:
     """Stop writing to a stdout nobody is reading, and keep the findings.
 
     A reader that closes the pipe early -- ``skillgauge structural | head -1``
-    -- breaks the next write to stdout. On `origin/main` `structural` wrote
-    a handful of lines there and the gate wrote none at all, so there was
-    almost nothing to break; the report this branch adds is what a dead
-    reader now breaks on. Trading every finding, and the exit code with
+    -- breaks the next write to stdout. `structural` writes a markdown report
+    there and the gate writes a line of its own, so there is a great deal
+    more for a dead reader to break on than the handful of `[evals]` lines
+    that used to be all of it. Trading every finding, and the exit code with
     them, for a traceback about a pipe inverts what the command is for --
     the same trade `_unwritable` refuses for a report that will not write.
 
@@ -467,10 +468,9 @@ def _write_gate_report(
     except OSError as exc:
         _unwritable("JSON report", output, exc)
     else:
-        # Through `_say`, not `print`. `origin/main` wrote nothing to
-        # stdout from the gate, so no stdout failure could reach it, and
-        # this one line must not become the reason a graded run loses the
-        # findings that stopped it -- nor the reason a gate that passed
+        # Through `_say`, not `print`. This line is all the gate writes
+        # to stdout, and it must not become the reason a graded run loses
+        # the findings that stopped it -- nor the reason a gate that passed
         # ends the run at 120 instead of 0.
         #
         # Swapping stdout for the null device would also stop that, and
@@ -512,9 +512,13 @@ def _structural_or_exit(
     repo-wide answer is ``skillgauge structural``, which passes nothing here
     and is the check that gates a merge.
 
-    What stdout and stderr say is what they always said: the failures, and
-    nothing on a gate that passed. The record is written either way, because
-    a gate that passed still checked something.
+    What stderr says is what it always said: the failures. Stdout gains one
+    line, `[evals] JSON report: <path>`, on a gate that passed as much as on
+    one that stopped the run, because the record is written either way and an
+    operator who cannot find it might as well not have it. That line is
+    written at the descriptor rather than through `print`, so a stdout that
+    has stopped taking writes cannot make it the reason a graded run loses
+    the findings that stopped it.
     """
     found, results, _ = _structural_results(skills)
     _write_gate_report(results, skills, command)
@@ -607,11 +611,10 @@ def cmd_structural(args: argparse.Namespace) -> int:
 
     external = references.external_urls(found)
     if args.external and checks.failed(results):
-        # Not fetched. On `origin/main` the gate raised before this sweep, so
-        # a repo that had already failed offline never paid for the network
-        # -- and it still should not: the run is going to exit 1 on what is
-        # above, and a reader fixing a broken link does not need a link-rot
-        # report they cannot act on yet. Recorded, because the alternative is
+        # Not fetched. A repo that has already failed the offline checks
+        # does not pay for the network: the run is going to exit 1 on what
+        # is above, and a reader fixing a broken link does not need a
+        # link-rot report they cannot act on yet. Recorded, because the alternative is
         # a report that is silent about a flag the operator passed.
         fetched = len(external)
         results.append(
@@ -716,7 +719,23 @@ def cmd_structural(args: argparse.Namespace) -> int:
         f"{len(markdown)} markdown file(s)."
     )
     if args.external:
-        print(f"[evals] OK: {len(external)} external URL(s) answered.")
+        # Read off the record rather than restated beside it. The sweep
+        # answers for the markdown this run could open and for no other, so a
+        # run that could not open some of it records the check as incomplete
+        # -- and a console saying OK for a check the report calls unfinished
+        # is the disagreement this whole record exists to end.
+        answered = next(
+            result.status
+            for result in results
+            if result.check == "reference.external_url"
+        )
+        if answered == checks.PASSED:
+            print(f"[evals] OK: {len(external)} external URL(s) answered.")
+        else:
+            print(
+                f"[evals] {len(external)} external URL(s) answered, which is "
+                "only those this run could read. See the JSON report."
+            )
     elif external:
         print(
             f"[evals] {len(external)} external URL(s) not fetched. "

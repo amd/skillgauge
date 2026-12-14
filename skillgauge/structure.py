@@ -181,8 +181,19 @@ def _asked_of_skills(cfg: config.Config) -> tuple[str, ...]:
     The format's bar always; a repo's own policy only where the repo stated
     one. A check nobody configured is recorded once, repo-wide, by
     :func:`_unrequested` -- not as a pass under every skill.
+
+    Length is the one bar in the format a repo may switch off outright, so it
+    is the one format check that can fall out of this list. With the limit at
+    0 it is recorded repo-wide as not requested, and listing it here as well
+    had :func:`checks.fill` write a per-skill pass beside that record: the
+    same check reading as both made and not made in one report, which is the
+    reading this record exists to stop.
     """
-    found = list(FORMAT_CHECKS)
+    found = [
+        check
+        for check in FORMAT_CHECKS
+        if check != "skill.body_length" or cfg.max_body_lines
+    ]
     if cfg.skill_files:
         found.append("skill.required_file_present")
         # Looking for `##` sections is the only reason this harness opens a
