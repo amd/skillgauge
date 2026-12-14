@@ -92,4 +92,4 @@ skillgauge = "skillgauge.cli:main"
 packages = ["skillgauge", "skillgauge.engine", "skillgauge.harness"]
 
 [tool.setuptools.package-data]
-skillgauge = ["data/*.json", "schema/*.json"]
+skillgauge = ["data/*.json", "data/*.css", "schema/*.json"]
