@@ -2988,6 +2988,19 @@ class TestNoCheckIsRecordedAsPassingWithoutHavingRun(unittest.TestCase):
             self.status_of(report, "dataset.workspace_exists", "alpha"), ["incomplete"]
         )
 
+    def test_a_dataset_too_deep_for_the_decoder_is_recorded_too(self) -> None:
+        # `json.loads` runs out of stack before it runs out of input and
+        # raises RecursionError, which is not a JSONDecodeError. Caught in
+        # the same place and for the same reason: the run has to come out
+        # with a record rather than a traceback.
+        (self.repo.root / "alpha" / "evals" / "evals.json").write_text(
+            "[" * 20000, encoding="utf-8"
+        )
+        code, report = self.report()
+        self.assertEqual(code, 1)
+        self.assertEqual(self.status_of(report, "dataset.json_valid", "alpha"), ["failed"])
+        self.assertEqual(self.status_of(report, "dataset.schema", "alpha"), ["incomplete"])
+
     def test_a_case_the_schema_dropped_took_its_workspace_with_it(self) -> None:
         # `_parse_case` discards an entry it cannot read, and the discarded
         # entry's `workspace` is never looked at. A repo whose only bad

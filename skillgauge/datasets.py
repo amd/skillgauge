@@ -549,6 +549,28 @@ def _read_dataset(
             schema_unknown=True,
         )
         return []
+    except RecursionError:
+        # The decoder gives up on nesting deeper than the interpreter's stack
+        # rather than reporting a position, so this is not a JSONDecodeError
+        # and was not caught with one. Same outcome as the rest: a record
+        # saying the file did not parse, in place of a traceback.
+        collected.append(
+            CheckResult(
+                "dataset.json_valid",
+                skill,
+                checks.FAILED,
+                f"{skill}/{path.name}: invalid JSON: nested too deeply to parse",
+                file=_relative(path),
+            )
+        )
+        _unread(
+            unread,
+            skill,
+            path,
+            "the file is nested too deeply to parse, so no case in it was read",
+            schema_unknown=True,
+        )
+        return []
     except json.JSONDecodeError as exc:
         collected.append(
             CheckResult(
@@ -639,6 +661,26 @@ def load_shared_negatives(
             None,
             SHARED_NEGATIVES,
             "the file could not be read, so no case in it was read",
+            schema_unknown=True,
+        )
+        payload = None
+    except RecursionError:
+        # As in `_read_dataset`: too deep for the decoder's stack, which is
+        # not a JSONDecodeError and would otherwise end the run.
+        collected.append(
+            CheckResult(
+                "dataset.json_valid",
+                None,
+                checks.FAILED,
+                f"{SHARED_NEGATIVES.name}: invalid JSON: nested too deeply to parse",
+                file=_relative(SHARED_NEGATIVES),
+            )
+        )
+        _unread(
+            unread,
+            None,
+            SHARED_NEGATIVES,
+            "the file is nested too deeply to parse, so no case in it was read",
             schema_unknown=True,
         )
         payload = None
