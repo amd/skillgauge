@@ -610,7 +610,14 @@ def cmd_structural(args: argparse.Namespace) -> int:
     found, results, unreadable = _structural_results()
 
     external = references.external_urls(found)
-    if args.external and checks.failed(results):
+    withheld = references.excluded_urls(found, cfg.excluded_urls)
+    # What this run put a request to, which is not what the sweep found: a
+    # run can withdraw URLs with `--exclude-url`, or never fetch at all. The
+    # console reports off this rather than off `external`, so a line saying
+    # how many answered cannot count a URL nobody asked.
+    fetched: list[str] = []
+    blocked = args.external and checks.failed(results)
+    if blocked:
         # Not fetched. A repo that has already failed the offline checks
         # does not pay for the network: the run is going to exit 1 on what
         # is above, and a reader fixing a broken link does not need a
@@ -630,6 +637,7 @@ def cmd_structural(args: argparse.Namespace) -> int:
             )
         )
     elif args.external:
+        fetched = sorted(set(external) - set(withheld))
         results += references.external_results(
             found, exclude=cfg.excluded_urls, jobs=args.jobs
         )
@@ -730,11 +738,26 @@ def cmd_structural(args: argparse.Namespace) -> int:
             if result.check == "reference.external_url"
         )
         if answered == checks.PASSED:
-            print(f"[evals] OK: {len(external)} external URL(s) answered.")
+            print(f"[evals] OK: {len(fetched)} external URL(s) answered.")
         else:
+            # Which of the two it is, rather than one of them every time: an
+            # excluded URL and a markdown file that would not open leave the
+            # same record and are not the same thing to go and fix. The third
+            # way the record goes incomplete -- the offline checks failing
+            # before anything was fetched -- cannot reach here, because that
+            # run returned on its failures a hundred lines above.
+            reasons = []
+            if withheld:
+                reasons.append(f"{len(withheld)} excluded by `--exclude-url`")
+            if unreadable:
+                reasons.append(
+                    f"{len(unreadable)} markdown file(s) would not open, so "
+                    "the URLs written in them were never collected"
+                )
+            why = f": {'; '.join(reasons)}" if reasons else ""
             print(
-                f"[evals] {len(external)} external URL(s) answered, which is "
-                "only those this run could read. See the JSON report."
+                f"[evals] {len(fetched)} of {len(external)} external URL(s) "
+                f"answered{why}. See the JSON report."
             )
     elif external:
         print(

@@ -2973,6 +2973,21 @@ class TestNoCheckIsRecordedAsPassingWithoutHavingRun(unittest.TestCase):
             self.status_of(report, "dataset.workspace_exists", "alpha"), ["incomplete"]
         )
 
+    def test_a_dataset_that_is_not_text_is_recorded_rather_than_raised(self) -> None:
+        # `read_text` raises before the decoder is reached, and an uncaught
+        # one of those ended the run with a traceback and no report at all --
+        # the one outcome a record of every check is supposed to rule out.
+        (self.repo.root / "alpha" / "evals" / "evals.json").write_bytes(
+            b"\xff\xfe{\x00"
+        )
+        code, report = self.report()
+        self.assertEqual(code, 1)
+        self.assertEqual(self.status_of(report, "dataset.json_valid", "alpha"), ["failed"])
+        self.assertEqual(self.status_of(report, "dataset.schema", "alpha"), ["incomplete"])
+        self.assertEqual(
+            self.status_of(report, "dataset.workspace_exists", "alpha"), ["incomplete"]
+        )
+
     def test_a_case_the_schema_dropped_took_its_workspace_with_it(self) -> None:
         # `_parse_case` discards an entry it cannot read, and the discarded
         # entry's `workspace` is never looked at. A repo whose only bad
@@ -4592,6 +4607,28 @@ class TestTheExternalSweepRecordsWhatItAskedAndWhatItDidNot(unittest.TestCase):
         (self.repo.root / "alpha" / "links.md").write_text(text, encoding="utf-8")
         return references.collect()
 
+    def excluding(self, *patterns: str) -> argparse.Namespace:
+        """A parsed `structural --external` run with `--exclude-url` in force.
+
+        Through `_configure`, because the flag reaches the sweep as config and
+        not as an argument: a test that only parsed it would grade a run that
+        excluded nothing.
+        """
+        args = cli.build_parser().parse_args(
+            [
+                "--repo",
+                str(self.repo.root),
+                "structural",
+                "--external",
+                "--exclude-url",
+                ",".join(patterns),
+                "--output",
+                str(self.repo.root / "r.json"),
+            ]
+        )
+        cli._configure(args)
+        return args
+
     def test_excluding_some_urls_withdraws_the_claim_about_all_of_them(self) -> None:
         asked: list[str] = []
 
@@ -4638,6 +4675,47 @@ class TestTheExternalSweepRecordsWhatItAskedAndWhatItDidNot(unittest.TestCase):
             r for r in report["cases"] if r["check"] == "reference.external_url"
         ]
         self.assertEqual(record["status"], "passed")
+
+
+    def test_the_console_counts_what_was_fetched_not_what_was_found(self) -> None:
+        # The record says the sweep was incomplete because a URL was
+        # withdrawn; the console used to count that same URL as one that
+        # answered, and blamed markdown it had read perfectly well.
+        self.links("See <https://kept.invalid/a> and <https://dropped.invalid/b>.\n")
+        args = self.excluding("dropped\\.invalid")
+        out = io.StringIO()
+        with mock.patch.object(references, "_probe", lambda url, **kw: ""):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(
+                io.StringIO()
+            ):
+                self.assertEqual(cli.cmd_structural(args), 0)
+        line = next(
+            row for row in out.getvalue().splitlines() if "external URL(s)" in row
+        )
+        self.assertIn("1 of 2 external URL(s) answered", line)
+        self.assertIn("1 excluded by `--exclude-url`", line)
+        self.assertNotIn("would not open", line)
+
+    def test_excluding_every_url_is_not_a_console_line_saying_they_answered(
+        self,
+    ) -> None:
+        self.links("See <https://dropped.invalid/b>.\n")
+        args = self.excluding("dropped\\.invalid")
+        out = io.StringIO()
+
+        def refuse(url: str, **kw: object) -> str:
+            raise AssertionError(f"fetched {url}, which --exclude-url excluded")
+
+        with mock.patch.object(references, "_probe", refuse):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(
+                io.StringIO()
+            ):
+                self.assertEqual(cli.cmd_structural(args), 0)
+        line = next(
+            row for row in out.getvalue().splitlines() if "external URL(s)" in row
+        )
+        self.assertIn("0 of 1 external URL(s) answered", line)
+        self.assertNotIn("OK:", line)
 
 
 class TestTheRepoOwnsItsOwnProse(unittest.TestCase):

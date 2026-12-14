@@ -526,6 +526,29 @@ def _read_dataset(
     """Parse one dataset file, reporting a read or JSON problem as an error."""
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        # Not only `json.JSONDecodeError`. A dataset that is not valid UTF-8,
+        # or that the filesystem will not hand over, fails in `read_text`
+        # before the decoder ever sees it -- and an uncaught one of those took
+        # the whole run down with a traceback and no record at all, which is
+        # the one outcome this accounting is supposed to make impossible.
+        collected.append(
+            CheckResult(
+                "dataset.json_valid",
+                skill,
+                checks.FAILED,
+                f"{skill}/{path.name}: could not be read: {exc}",
+                file=_relative(path),
+            )
+        )
+        _unread(
+            unread,
+            skill,
+            path,
+            "the file could not be read, so no case in it was read",
+            schema_unknown=True,
+        )
+        return []
     except json.JSONDecodeError as exc:
         collected.append(
             CheckResult(
@@ -598,6 +621,27 @@ def load_shared_negatives(
         return []
     try:
         payload = json.loads(SHARED_NEGATIVES.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        # The same two failures as `_read_dataset`, for the same reason: this
+        # file is read on every structural run, so a byte it cannot decode
+        # would end the run rather than be recorded by it.
+        collected.append(
+            CheckResult(
+                "dataset.json_valid",
+                None,
+                checks.FAILED,
+                f"{SHARED_NEGATIVES.name}: could not be read: {exc}",
+                file=_relative(SHARED_NEGATIVES),
+            )
+        )
+        _unread(
+            unread,
+            None,
+            SHARED_NEGATIVES,
+            "the file could not be read, so no case in it was read",
+            schema_unknown=True,
+        )
+        payload = None
     except json.JSONDecodeError as exc:
         collected.append(
             CheckResult(

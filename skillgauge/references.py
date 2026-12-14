@@ -640,17 +640,12 @@ def external_results(
     parameter so the tests can grade this logic without a network, which is
     also the only way they can grade it the same way twice.
     """
-    patterns = [re.compile(pattern) for pattern in exclude]
+    skipped = set(excluded_urls(found, exclude))
     grouped: dict[str, list[Reference]] = {}
-    skipped: set[str] = set()
     for reference in found:
-        if not reference.is_external:
+        if not reference.is_external or reference.url in skipped:
             continue
-        url = reference.url
-        if any(pattern.search(url) for pattern in patterns):
-            skipped.add(url)
-            continue
-        grouped.setdefault(url, []).append(reference)
+        grouped.setdefault(reference.url, []).append(reference)
 
     # Every URL `--exclude-url` took out, whether it took all of them or
     # some. "Every external URL answered" is a claim about all of them, and
@@ -730,6 +725,24 @@ def external_results(
 def external_urls(found: list[Reference]) -> list[str]:
     """The distinct URLs an external run would fetch. For reporting counts."""
     return sorted({reference.url for reference in found if reference.is_external})
+
+
+def excluded_urls(
+    found: list[Reference], exclude: tuple[str, ...] | list[str] = ()
+) -> list[str]:
+    """The distinct external URLs `--exclude-url` withdraws from the sweep.
+
+    The record says how many URLs went unasked and the console says how many
+    answered. Both are statements about one run, so both count the same way
+    or they disagree in front of a reader who has no way to tell which is
+    right -- which is the disagreement these records exist to end.
+    """
+    patterns = [re.compile(pattern) for pattern in exclude]
+    return sorted(
+        url
+        for url in external_urls(found)
+        if any(pattern.search(url) for pattern in patterns)
+    )
 
 
 def _probe(url: str, *, timeout: float, retries: int) -> str:
