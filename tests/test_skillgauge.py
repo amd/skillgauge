@@ -28,6 +28,7 @@ import io
 import json
 import os
 import re
+import tomllib
 import runpy
 import shutil
 import subprocess
@@ -3545,13 +3546,17 @@ class TestEngineGatewayHeaders(unittest.TestCase):
         # people to an upgrade their install then undoes. CI installs the
         # newest inspect either way, so without this the floor could be
         # lowered to a logging version and every check would stay green.
-        # Matched as a whole dependency entry. A substring test passes on a
-        # truncated constant, because `inspect-ai>=0.3.29` is a prefix of the
-        # real pin and would quietly accept a version that logs the key.
-        pin = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
-        self.assertRegex(
-            pin,
-            r'"inspect-ai>=' + re.escape(engine_models.REDACTING_INSPECT) + r'"',
+        # Read as data rather than as text, which is the only spelling that
+        # cannot be fooled twice: a substring passes on a truncated constant,
+        # because `inspect-ai>=0.3.29` is a prefix of the real pin, and any
+        # search over the file's text also matches the same entry commented
+        # out, which installs nothing.
+        pin = tomllib.loads(
+            (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
+        )
+        self.assertIn(
+            f"inspect-ai>={engine_models.REDACTING_INSPECT}",
+            pin["project"]["optional-dependencies"]["inspect"],
         )
 
     def test_an_inspect_that_logs_the_headers_is_refused(self) -> None:
@@ -4864,9 +4869,17 @@ class TestEveryLegThinksAsHardAsItWasTold(unittest.TestCase):
 
     def test_the_pin_matches_what_the_guard_demands(self) -> None:
         # A guard naming a version the package does not require would send
-        # people to an upgrade their install then undoes.
-        pin = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
-        self.assertIn("inspect-swe>=0.2.71", pin)
+        # people to an upgrade their install then undoes. Read as data, for
+        # the reason the inspect-ai pin beside it is: a substring passes
+        # against a longer version nobody meant to accept, and a search over
+        # the text matches the same entry commented out.
+        pin = tomllib.loads(
+            (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
+        )
+        self.assertIn(
+            "inspect-swe>=0.2.71",
+            pin["project"]["optional-dependencies"]["verify"],
+        )
 
     def test_the_behavioral_runner_hands_the_effort_down(self) -> None:
         # build_task grew the parameter once already without the caller
