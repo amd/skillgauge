@@ -3516,6 +3516,30 @@ class TestEngineGatewayHeaders(unittest.TestCase):
             engine_models.model_args("anthropic/claude-opus-5")
         self.assertIn(engine_models.AUTH_TOKEN_ENV, str(caught.exception))
 
+    def test_the_gateway_key_is_redacted_from_what_a_log_records(self) -> None:
+        # What the `inspect-ai>=0.3.295` floor in pyproject.toml buys, asserted
+        # rather than trusted. These arguments reach the eval log header, and
+        # up to 0.3.294 `model_args_for_log` dropped only `api_key` and
+        # `aws_*`. A gateway key rides in `default_headers`, so on an older
+        # inspect it was written to `.eval` verbatim and published by any job
+        # uploading the log directory. Resolving one fails here instead.
+        #
+        # The header pair is the one amd/skills configures. `user` is not a
+        # credential and stays readable, which is also what tells us the
+        # redaction is by header name rather than blanket.
+        from inspect_ai.model._model_config import model_args_for_log
+
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = (
+            "Ocp-Apim-Subscription-Key: the-key\nuser: ci-runner\n"
+        )
+        args = engine_models.model_args("anthropic/claude-opus-5")
+        self.assertEqual(
+            args["default_headers"]["Ocp-Apim-Subscription-Key"], "the-key"
+        )
+        logged = str(model_args_for_log(args))
+        self.assertNotIn("the-key", logged)
+        self.assertIn("ci-runner", logged)
+
 
 class TestEngineListingNormalisation(unittest.TestCase):
     """`find` and `Get-ChildItem` disagree about separators and prefixes."""
