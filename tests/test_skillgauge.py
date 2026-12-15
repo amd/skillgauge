@@ -3001,6 +3001,19 @@ class TestNoCheckIsRecordedAsPassingWithoutHavingRun(unittest.TestCase):
         self.assertEqual(self.status_of(report, "dataset.json_valid", "alpha"), ["failed"])
         self.assertEqual(self.status_of(report, "dataset.schema", "alpha"), ["incomplete"])
 
+    def test_a_number_the_decoder_refuses_is_recorded_too(self) -> None:
+        # The decoder raises a bare ValueError where the document is
+        # well-formed and the value is not: an integer past CPython's
+        # 4300-digit string-to-int limit, which is neither a decode error
+        # nor a RecursionError and escaped both handlers.
+        (self.repo.root / "alpha" / "evals" / "evals.json").write_text(
+            "1" + "0" * 5000, encoding="utf-8"
+        )
+        code, report = self.report()
+        self.assertEqual(code, 1)
+        self.assertEqual(self.status_of(report, "dataset.json_valid", "alpha"), ["failed"])
+        self.assertEqual(self.status_of(report, "dataset.schema", "alpha"), ["incomplete"])
+
     def test_a_case_the_schema_dropped_took_its_workspace_with_it(self) -> None:
         # `_parse_case` discards an entry it cannot read, and the discarded
         # entry's `workspace` is never looked at. A repo whose only bad
@@ -4732,6 +4745,33 @@ class TestTheExternalSweepRecordsWhatItAskedAndWhatItDidNot(unittest.TestCase):
         ]
         self.assertEqual(record["status"], "passed")
 
+
+    def test_a_pattern_that_is_not_a_regex_is_refused_not_raised(self) -> None:
+        # The count of what `--exclude-url` withdrew is worked out on every
+        # run, `--external` or not, so the compile that used to happen only
+        # inside the sweep now happens always. A bad pattern is the reader's
+        # typo and it gets a sentence, not a `re.error` traceback and no
+        # record.
+        self.links("See <https://kept.invalid/a>.\n")
+        args = cli.build_parser().parse_args(
+            [
+                "--repo",
+                str(self.repo.root),
+                "structural",
+                "--exclude-url",
+                "(",
+                "--output",
+                str(self.repo.root / "r.json"),
+            ]
+        )
+        cli._configure(args)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
+            io.StringIO()
+        ):
+            with self.assertRaises(SystemExit) as refusal:
+                cli.cmd_structural(args)
+        self.assertIn("--exclude-url", str(refusal.exception))
+        self.assertIn("'('", str(refusal.exception))
 
     def test_the_console_counts_what_was_fetched_not_what_was_found(self) -> None:
         # The record says the sweep was incomplete because a URL was

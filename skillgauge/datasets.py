@@ -592,6 +592,29 @@ def _read_dataset(
             schema_unknown=True,
         )
         return []
+    except ValueError as exc:
+        # The rest of the class `json.JSONDecodeError` belongs to, caught
+        # after it so a syntax error keeps its position. The decoder raises
+        # a bare ValueError where the input is well-formed but refused:
+        # an integer of more than 4300 digits trips CPython's string-to-int
+        # limit, and there is no line to point at.
+        collected.append(
+            CheckResult(
+                "dataset.json_valid",
+                skill,
+                checks.FAILED,
+                f"{skill}/{path.name}: invalid JSON: {exc}",
+                file=_relative(path),
+            )
+        )
+        _unread(
+            unread,
+            skill,
+            path,
+            "the file is not valid JSON, so no case in it was read",
+            schema_unknown=True,
+        )
+        return []
     return _parse_cases(payload, skill, path, collected, extended, unread)
 
 
@@ -693,6 +716,26 @@ def load_shared_negatives(
                 f"{SHARED_NEGATIVES.name}: invalid JSON: {exc}",
                 file=_relative(SHARED_NEGATIVES),
                 line=exc.lineno,
+            )
+        )
+        _unread(
+            unread,
+            None,
+            SHARED_NEGATIVES,
+            "the file is not valid JSON, so no case in it was read",
+            schema_unknown=True,
+        )
+        payload = None
+    except ValueError as exc:
+        # As in `_read_dataset`: what the decoder refuses without a position
+        # to report, such as an integer past CPython's string-to-int limit.
+        collected.append(
+            CheckResult(
+                "dataset.json_valid",
+                None,
+                checks.FAILED,
+                f"{SHARED_NEGATIVES.name}: invalid JSON: {exc}",
+                file=_relative(SHARED_NEGATIVES),
             )
         )
         _unread(

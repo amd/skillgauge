@@ -737,12 +737,32 @@ def excluded_urls(
     or they disagree in front of a reader who has no way to tell which is
     right -- which is the disagreement these records exist to end.
     """
-    patterns = [re.compile(pattern) for pattern in exclude]
+    patterns = _excluders(exclude)
     return sorted(
         url
         for url in external_urls(found)
         if any(pattern.search(url) for pattern in patterns)
     )
+
+
+def _excluders(exclude: tuple[str, ...] | list[str]) -> list[re.Pattern[str]]:
+    """`--exclude-url` compiled, or a refusal naming the pattern at fault.
+
+    One compile site, because the sweep and the count of what it withdrew
+    both ask -- and a `re.error` out of either is a traceback in place of a
+    run, over a flag whose value a reader can see and fix. It is their typo,
+    so they get a sentence about it rather than a stack.
+    """
+    compiled = []
+    for pattern in exclude:
+        try:
+            compiled.append(re.compile(pattern))
+        except re.error as exc:
+            raise SystemExit(
+                f"error: --exclude-url {pattern!r} is not a regular "
+                f"expression: {exc}"
+            ) from exc
+    return compiled
 
 
 def _probe(url: str, *, timeout: float, retries: int) -> str:
