@@ -43,13 +43,15 @@ You need Python 3.11 or newer, the floor [pyproject.toml](pyproject.toml)
 declares. From a clone:
 
 ```bash
-python -m pip install -e .
+python -m pip install -e ".[inspect]"
 ```
 
-That is enough for the unit suite, the `structural`, `select`, `list-skills`
-and `template` commands, and the `host` engine. The `sandbox` engine is Linux
-only and also needs `pip install -e '.[verify]'` and Docker, or
-`pip install -e '.[verify,podman]'` and podman, which needs more setup;
+A bare `pip install -e .` covers the four commands that run no agent --
+`structural`, `select`, `list-skills` and `template` -- and nothing else. The
+`inspect` extra is the eval engine, which the unit suite and the `host` engine
+both need. The `sandbox` engine is Linux
+only and also needs `pip install -e ".[verify]"` and Docker, or
+`pip install -e ".[verify,podman]"` and podman, which needs more setup;
 [docs/usage.md](docs/usage.md) has the details under "Which engine grades a
 run" and "Where a sandboxed run is sandboxed". `routing`, `behavioral` and
 `staleness` drive a real agent, so they need its CLI and a credential, as the
@@ -75,8 +77,9 @@ pull request:
 | --- | --- |
 | Unused imports and locals | `ruff check --select F401,F841 skillgauge tests tools` |
 | Unit tests | `python -m unittest discover -s tests -t .` |
-| Action against a throwaway repo (its step that checks this repo's own references) | `python -m skillgauge structural --docs '*.md,docs/**/*.md'` |
+| Action against a throwaway repo (its step that checks this repo's own references) | `python -m skillgauge structural --docs "*.md,docs/**/*.md"` |
 | Sandbox machinery | `python tools/sandbox_smoketest.py <fixture> --skill <name> --expect-sandbox docker`, against a fixture repo the workflow builds inline |
+| Default install stays light | `python -m pip install .` in a fresh environment, then `python -c "import importlib.util as u; print([n for n in ('inspect_ai', 'anthropic', 'acp') if u.find_spec(n)])"`, which has to print `[]` |
 
 The unit suite runs on Ubuntu and Windows with each Python version `pyproject.toml` lists. It grades
 no skills of its own and calls no model. Some tests do read this tree, such as
