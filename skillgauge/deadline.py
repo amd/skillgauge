@@ -33,6 +33,11 @@ DEFAULT_TIMEOUT_S = 900.0
 # should not disagree about how long unwinding takes.
 GRACEFUL_RESERVE_S = 120.0
 
+# Fraction of `--timeout` past which a run that still passed is flagged. A suite
+# that finishes just inside its budget fails as a cliff the first time anything
+# grows, so the warning has to land while there is still room to act.
+BUDGET_WARN_FRACTION = 0.75
+
 
 class Deadline:
     """Seconds remaining on the command that is currently running."""
@@ -49,8 +54,11 @@ class Deadline:
         # deadline interrupt from a user pressing Ctrl-C.
         self.interrupted = False
 
+    def elapsed(self) -> float:
+        return time.perf_counter() - self.start
+
     def remaining(self) -> float:
-        return self.seconds - (time.perf_counter() - self.start)
+        return self.seconds - self.elapsed()
 
     def expired(self) -> bool:
         return self.remaining() <= 0
