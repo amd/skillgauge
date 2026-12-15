@@ -223,6 +223,12 @@ def require_redaction(headers: dict[str, str]) -> None:
     section of `docs/usage.md` tells them not to do and which skillgauge
     cannot pick out of a header it never wrote.
 
+    What this does not see: the key as something other than itself. A header
+    holding a base64 copy, or any other encoding of it, reads as an unrelated
+    string here and passes. Catching that means guessing at encodings, and a
+    guess that misses still reports a run as safe, so the check stays on what
+    it can state exactly -- the key as written.
+
     Only the header *names* reach the error. The value is what we are
     protecting.
     """
@@ -268,8 +274,8 @@ def require_redaction(headers: dict[str, str]) -> None:
 
     raise SystemExit(
         f"error: the installed inspect-ai would write the gateway key into "
-        f"the eval log in plain text, and that log is uploaded as a workflow "
-        f"artifact. It survived redaction in: {', '.join(carrying)}.\n"
+        f"the eval log in plain text, and a routing run uploads that log as a "
+        f"workflow artifact. It survived redaction in: {', '.join(carrying)}.\n"
         f"Either the inspect-ai in this environment is older than "
         f"{REDACTING_INSPECT}, which redacts nothing:\n"
         f"    pip install --upgrade 'inspect-ai>={REDACTING_INSPECT}'\n"
@@ -316,3 +322,20 @@ def model_args(model: str) -> dict:
 
     require_redaction(headers)
     return {"default_headers": headers}
+
+
+def check_gateway_credentials(model: str) -> None:
+    """Run the gateway checks before a command starts doing work.
+
+    `model_args` already runs them, but only when something asks it for the
+    provider arguments, and that is inside the run: by then a skill's setup
+    has executed. The reachability probe happens to ask early, which covered
+    the default path and nothing else -- `--skip-preflight` skips it, and a
+    non-default harness probes its own binary instead.
+
+    Whether a configured key would be written to the log is not a question
+    about reachability, so it should not be answered only when reachability
+    is. Both engines pass these arguments to inspect whatever the harness is,
+    so there is nothing a harness makes exempt.
+    """
+    model_args(resolve(model))

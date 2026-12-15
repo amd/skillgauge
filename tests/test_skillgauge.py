@@ -3545,8 +3545,14 @@ class TestEngineGatewayHeaders(unittest.TestCase):
         # people to an upgrade their install then undoes. CI installs the
         # newest inspect either way, so without this the floor could be
         # lowered to a logging version and every check would stay green.
+        # Matched as a whole dependency entry. A substring test passes on a
+        # truncated constant, because `inspect-ai>=0.3.29` is a prefix of the
+        # real pin and would quietly accept a version that logs the key.
         pin = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
-        self.assertIn(f"inspect-ai>={engine_models.REDACTING_INSPECT}", pin)
+        self.assertRegex(
+            pin,
+            r'"inspect-ai>=' + re.escape(engine_models.REDACTING_INSPECT) + r'"',
+        )
 
     def test_an_inspect_that_logs_the_headers_is_refused(self) -> None:
         # The floor is a request, not a guarantee: an older install already

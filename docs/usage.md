@@ -639,8 +639,13 @@ with `<redacted>`, while `X-Gateway-Key-Id` and `X-Sub` are recorded in full.
 
 You do not have to work that rule out. skillgauge checks your actual headers
 against the installed inspect before the run, and stops with an error naming
-the header if the key would survive into the log. Renaming it to end in
-`-key`, `-token`, `-secret` or `-auth` is the usual fix.
+the header if the key would reach the log as written. Renaming it to end in
+`-key`, `-token`, `-secret` or `-auth` is the usual fix, bearing in mind that
+an ending reading as a cache is excluded, so `-cache-key` does not count.
+
+That check matches the key as written, so it cannot see an encoded copy of it.
+A header holding, say, base64 of the key is a string it has no way to
+recognise, and it will not stop that run.
 
 `optional` is for a bar you have not met yet: the leg runs, the report lands in
 the step summary, and a red leg leaves the run green. `off` does not run it at

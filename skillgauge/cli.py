@@ -534,6 +534,16 @@ def _prepare_graded_run(
         from .engine import pricing as engine_pricing
 
         args.pricing_note = engine_pricing.apply()
+
+        # Before preflight rather than inside it: a gateway key that would be
+        # written to the eval log is a fact about the configuration, not about
+        # whether the provider answers, and refusing after a skill's setup has
+        # run is too late. Both branches below can skip, so neither is a place
+        # to put this.
+        from .engine import models as engine_credentials
+
+        engine_credentials.check_gateway_credentials(args.model)
+
         if not args.skip_preflight and subject.name != harnesses.DEFAULT:
             # The harness's own CLI is all either graded command reaches: its
             # agent is a subprocess, and a behavioral judge is asked through the
