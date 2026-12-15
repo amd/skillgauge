@@ -623,7 +623,6 @@ def cmd_structural(args: argparse.Namespace) -> int:
         # is above, and a reader fixing a broken link does not need a
         # link-rot report they cannot act on yet. Recorded, because the alternative is
         # a report that is silent about a flag the operator passed.
-        fetched = len(external)
         results.append(
             checks.CheckResult(
                 check="reference.external_url",
@@ -631,8 +630,9 @@ def cmd_structural(args: argparse.Namespace) -> int:
                 status=checks.INCOMPLETE,
                 message=(
                     f"not checked -- `--external` was asked for, but the "
-                    f"offline checks above failed, so the {fetched} external "
-                    "URL(s) were not fetched. Fix those and run it again."
+                    f"offline checks above failed, so the {len(external)} "
+                    "external URL(s) were not fetched. Fix those and run it "
+                    "again."
                 ),
             )
         )
