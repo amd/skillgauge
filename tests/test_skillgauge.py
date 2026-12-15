@@ -3568,11 +3568,42 @@ class TestEngineGatewayHeaders(unittest.TestCase):
     def test_no_gateway_headers_means_no_guard(self) -> None:
         # The probe is scoped to the one path that hands inspect a credential.
         # A run without gateway headers must not be refused by an old inspect
-        # it is not endangered by.
+        # it is not endangered by. The key is set so that reaching the guard
+        # would raise: without it the guard returns early and this would pass
+        # whether or not it was called.
+        os.environ[engine_models.API_KEY_ENV] = "the-key"
         with mock.patch(
             "inspect_ai.model._model_config.model_args_for_log", lambda args: args
         ):
             self.assertEqual(engine_models.model_args("anthropic/claude-opus-5"), {})
+
+    def test_the_free_wiring_run_is_never_refused(self) -> None:
+        # `mockllm` reaches no provider, so nothing it is handed can leak. A
+        # shell holding a gateway key and a leaking header must not break the
+        # one check that costs nothing, which is the exemption `model_args`
+        # already makes for its own reasons.
+        os.environ[engine_models.API_KEY_ENV] = "the-key"
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = "X-Sub: the-key"
+        self.assertEqual(engine_models.model_args("mockllm/model"), {})
+
+    def test_a_key_containing_a_backslash_is_still_caught(self) -> None:
+        # The key is the gateway's, not necessarily Anthropic's, so it can hold
+        # characters a repr escapes. Searching the rendered dict would miss
+        # this one against its own escaped rendering and wave the run through.
+        os.environ[engine_models.API_KEY_ENV] = "ab\\cd"
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = "X-Sub: ab\\cd"
+        with self.assertRaises(SystemExit) as caught:
+            engine_models.model_args("anthropic/claude-opus-5")
+        self.assertIn("X-Sub", str(caught.exception))
+
+    def test_a_key_colliding_with_the_probe_is_not_a_false_alarm(self) -> None:
+        # A short key can appear in the scaffolding the probe builds
+        # (`default_headers`, `<redacted>`, the header names). Refusing over
+        # that would stop a run whose key is in fact redacted.
+        os.environ[engine_models.API_KEY_ENV] = "headers"
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = "X-Api-Key: headers"
+        args = engine_models.model_args("anthropic/claude-opus-5")
+        self.assertEqual(args["default_headers"]["X-Api-Key"], "headers")
 
     def test_a_header_inspect_will_not_read_as_a_credential_is_refused(self) -> None:
         # The case a synthetic probe cannot see. A current inspect redacts by

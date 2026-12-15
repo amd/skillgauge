@@ -246,10 +246,26 @@ def require_redaction(headers: dict[str, str]) -> None:
             f"    pip install 'inspect-ai=={REDACTING_INSPECT}'"
         ) from exc
 
-    if key not in str(model_args_for_log({"default_headers": dict(headers)})):
+    # Asked per header, by comparing what inspect recorded against what it was
+    # given: a value it left untouched is one it did not recognise. Searching
+    # `str(...)` of the result instead gets this wrong twice over, and the key
+    # is the gateway's rather than Anthropic's, so neither case is theoretical.
+    # That repr escapes a backslash, so a key holding one would not match its
+    # own rendering and would be waved through. And the text it produces
+    # contains `default_headers`, the header names and the redaction marker, so
+    # a short key is a substring of the very thing that proves it was redacted
+    # -- a key of `red` hides inside `<redacted>`.
+    recorded = model_args_for_log({"default_headers": dict(headers)}).get(
+        "default_headers", {}
+    )
+    carrying = sorted(
+        name
+        for name, value in headers.items()
+        if key in value and recorded.get(name) == value
+    )
+    if not carrying:
         return
 
-    carrying = sorted(name for name, value in headers.items() if key in value)
     raise SystemExit(
         f"error: the installed inspect-ai would write the gateway key into "
         f"the eval log in plain text, and that log is uploaded as a workflow "
@@ -260,7 +276,9 @@ def require_redaction(headers: dict[str, str]) -> None:
         f"or inspect does not read that header name as a credential. It "
         f"matches on how a name ends, so rename the header in "
         f"{CUSTOM_HEADERS_ENV} to end in `-key`, `-token`, `-secret` or "
-        f"`-auth` (for example `X-Gateway-Key` rather than `X-Gateway-Key-Id`)."
+        f"`-auth` (for example `X-Gateway-Key` rather than `X-Gateway-Key-Id`). "
+        f"Endings that read as a cache rather than a credential are excluded, "
+        f"so `-cache-key` and `-idempotency-key` do not count."
     )
 
 
