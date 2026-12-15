@@ -31,33 +31,25 @@ classifiers = [
     "Topic :: Software Development :: Testing",
 ]
 
-# Every engine runs under inspect_ai, so it is required rather than optional.
+# Only PyYAML is required. The commands that need no agent -- `structural`,
+# `select`, `list-skills`, `template` -- import none of the eval stack, so a
+# repo running only those installed 86 packages to use 2. That is the normal
+# adoption order now that the dataset bar is configurable: the folder,
+# frontmatter and reference checks come first and the datasets come later, and
+# such a repo spends no tokens and still pulled an HTTP stack and a model
+# client to check that markdown links resolve.
 #
-# It was an extra while `legacy` existed: that engine was standard library only,
-# so a repo that had not migrated installed nothing new. `legacy` is gone, and
-# keeping the extra would ship a tool whose graded commands all fail on a
-# plain `pip install` -- which is what CI found, by running the suite without
-# extras and getting `ModuleNotFoundError: inspect_ai` from the default engine.
+# The eval stack was an extra once, while the `legacy` engine existed, and was
+# promoted to required when `legacy` went: keeping it an extra then shipped a
+# tool whose graded commands all failed on a plain install with a bare
+# `ModuleNotFoundError`. That reasoning still holds, and is now answered by a
+# message rather than by a dependency. `engine.require` names the extra, and
+# `bootstrap/launch.py` installs it for the commands that need it, so nobody
+# arrives at the traceback the promotion was protecting against.
 #
-# The static commands -- `structural`, `references`, `select`, `list-skills` --
-# still import none of it; they are just no longer the only thing that works
-# out of the box.
-#
-# `anthropic` is listed explicitly: inspect-ai treats every model provider as
-# optional, so installing it alone gets you a harness that cannot reach a model.
 # PyYAML reads the optional evals/machine.yml: CI planning, and a behavioral
 # run reading each skill's prerequisites.
-#
-# `agent-client-protocol` is inspect-ai's own dependency, bounded here because its
-# 1.0.0 dropped `acp.helpers`, which inspect-ai imports whenever `eval()` runs
-# (https://github.com/UKGovernmentBEIS/inspect_ai/issues/6417). Remove the bound
-# once an inspect-ai release supports 1.0.
-dependencies = [
-    "pyyaml>=6.0",
-    "inspect-ai>=0.3.263",
-    "agent-client-protocol<1",
-    "anthropic>=0.40",
-]
+dependencies = ["pyyaml>=6.0"]
 
 [project.urls]
 Homepage = "https://github.com/amd/skillgauge"
@@ -66,10 +58,35 @@ Issues = "https://github.com/amd/skillgauge/issues"
 Source = "https://github.com/amd/skillgauge"
 
 [project.optional-dependencies]
+# The eval engine: everything the graded commands need and the light ones
+# never import. `bootstrap/launch.py` asks for it by command, so a consumer
+# workflow names no extra and nothing downstream changes.
+#
+# `anthropic` is listed explicitly: inspect-ai treats every model provider as
+# optional, so installing it alone gets you a harness that cannot reach a model.
+#
+# `agent-client-protocol` is inspect-ai's own dependency, bounded here because its
+# 1.0.0 dropped `acp.helpers`, which inspect-ai imports whenever `eval()` runs
+# (https://github.com/UKGovernmentBEIS/inspect_ai/issues/6417). Remove the bound
+# once an inspect-ai release supports 1.0.
+#
+# The name is the one it had before the promotion, so `skillgauge[inspect]` in
+# a downstream pin keeps resolving.
+#
+# `podman` and `verify` name it explicitly below. They never declared it while
+# the engine was a top-level dependency, because they got it either way; behind
+# an extra they have to ask, or `skillgauge[verify]` installs a Claude Code leg
+# with no model client under it.
+inspect = [
+    "inspect-ai>=0.3.263",
+    "agent-client-protocol<1",
+    "anthropic>=0.40",
+]
+
 # For a runner that has podman rather than docker. The provider registers
 # itself through an `inspect_ai` entry point, so installing it is the whole
 # setup; `SKILLGAUGE_SANDBOX=podman` then selects it.
-podman = ["inspect-podman"]
+podman = ["skillgauge[inspect]", "inspect-podman"]
 
 # The Claude Code verification leg (`--engine claude-code`). Kept out of the
 # required dependencies because it is a reporting-only cross-check, not
@@ -81,7 +98,7 @@ podman = ["inspect-podman"]
 # raises `TypeError: Unexpected keyword argument(s): effort`, and a runner that
 # already had it satisfied the old floor and never upgraded -- so the trial
 # installed a version that could not run the leg.
-verify = ["inspect-swe>=0.2.71"]
+verify = ["skillgauge[inspect]", "inspect-swe>=0.2.71"]
 
 [project.scripts]
 skillgauge = "skillgauge.cli:main"

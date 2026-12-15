@@ -29,7 +29,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .. import config, deadline
+from .. import config, deadline, install
 from ..behavior import BehaviorOutcome
 from ..datasets import Case
 from . import (
@@ -46,7 +46,17 @@ from . import (
 
 INSTALL_HINT = (
     "error: --engine claude-code needs the verify extra. Install it with:\n"
-    "    pip install 'skillgauge[verify]'"
+    f"{install.install_lines('verify')}"
+)
+
+# Reached when inspect-swe is installed but predates `claude_code(effort=)`,
+# so the install that has to change is one that is already satisfied.
+UPGRADE_HINT = (
+    "error: --engine claude-code needs inspect-swe >= 0.2.71 for "
+    "claude_code(effort=). Without it this leg runs at the model's "
+    "default reasoning effort while the others run at the effort they "
+    "were given, so the two are not comparable. Upgrade with:\n"
+    f"{install.install_lines('verify')}"
 )
 
 
@@ -94,13 +104,7 @@ def require() -> None:
     from inspect_swe import claude_code
 
     if "effort" not in _inspect.signature(claude_code).parameters:
-        raise SystemExit(
-            "error: --engine claude-code needs inspect-swe >= 0.2.71 for "
-            "claude_code(effort=). Without it this leg runs at the model's "
-            "default reasoning effort while the others run at the effort they "
-            "were given, so the two are not comparable. Upgrade with:\n"
-            "    pip install --upgrade 'inspect-swe>=0.2.71'"
-        )
+        raise SystemExit(UPGRADE_HINT)
 
 
 # What `inspect_ai.tool`'s installer puts into a sandbox for a skill: `SKILL.md`,

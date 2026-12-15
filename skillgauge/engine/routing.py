@@ -244,9 +244,8 @@ def _sample_from_case(case: Case):
 def _activation_event_from(function: str, arguments: dict) -> dict:
     """The stream-json shape `detect_activation` reads, from plain values.
 
-    Split from `_activation_event` so the decision rule can be exercised
-    without constructing an inspect `ToolCall`, which needs the extra the unit
-    suite runs without.
+    Split from `_activation_event` so the decision rule can be exercised from
+    plain values, without constructing an inspect `ToolCall` to carry them.
     """
     return {
         "type": "assistant",
@@ -731,8 +730,8 @@ def routing_decision(
 
     Pure, and deliberately so: it decides with nothing but the call, the room
     and a running count, which means the rule can be tested without inspect
-    installed -- and the unit suite runs without the extras on purpose. The
-    approver below is the thin wrapper that turns this into inspect's vocabulary.
+    installed. The approver below is the thin wrapper that turns this into
+    inspect's vocabulary.
 
     The rule is the legacy engine's, moved earlier. Legacy sees a call in the
     CLI's stream after it has run and then races to kill the process; this sees

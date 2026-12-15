@@ -116,9 +116,9 @@ def run_completed(events: list[dict]) -> tuple[bool, str]:
 
     Pure, and separated from message construction on purpose: it is the
     distinction the routing mapper depends on -- "the agent reached for no
-    skill" against "the agent never ran" -- and the unit suite runs without the
-    inspect extra, so a rule only reachable through inspect's message objects
-    would have no coverage where it matters.
+    skill" against "the agent never ran" -- and it decides that from plain
+    dicts, so a rule only reachable through inspect's message objects would
+    have no coverage where it matters.
 
     A `result` event is the evidence. The CLI emits one when it finishes,
     carrying the closing answer or nothing at all; a stream without one is a
