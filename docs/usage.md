@@ -631,6 +631,17 @@ Setting either input without a key stops the run with an error rather than
 sending unauthenticated requests. Put the key in a header as `$API_KEY`, never
 as a literal: GitHub only masks values it received as secrets.
 
+These headers reach the eval log, which is uploaded as a workflow artifact, so
+on a public repository anything left readable there is downloadable by anyone.
+inspect redacts a header it recognises as a credential, and it decides by how
+the name *ends*: `Ocp-Apim-Subscription-Key` and `Authorization` are replaced
+with `<redacted>`, while `X-Gateway-Key-Id` and `X-Sub` are recorded in full.
+
+You do not have to work that rule out. skillgauge checks your actual headers
+against the installed inspect before the run, and stops with an error naming
+the header if the key would survive into the log. Renaming it to end in
+`-key`, `-token`, `-secret` or `-auth` is the usual fix.
+
 `optional` is for a bar you have not met yet: the leg runs, the report lands in
 the step summary, and a red leg leaves the run green. `off` does not run it at
 all. Both are one-word diffs a reviewer can see, which is the point — a step

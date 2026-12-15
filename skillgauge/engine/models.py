@@ -42,6 +42,7 @@ ALIASES = {
 # enterprise gateway in front of the Anthropic API is the reason it exists.
 CUSTOM_HEADERS_ENV = "ANTHROPIC_CUSTOM_HEADERS"
 AUTH_TOKEN_ENV = "ANTHROPIC_AUTH_TOKEN"
+API_KEY_ENV = "ANTHROPIC_API_KEY"
 
 
 def resolve(model: str) -> str:
@@ -190,6 +191,79 @@ def custom_headers() -> dict[str, str]:
     return headers
 
 
+# Named in the guard below and pinned in pyproject.toml. A test keeps the two
+# in step, because a guard naming a version the package does not require sends
+# people to an upgrade their install then undoes.
+REDACTING_INSPECT = "0.3.295"
+
+
+def require_redaction(headers: dict[str, str]) -> None:
+    """Refuse to hand inspect a header it would write to the eval log.
+
+    See the `inspect-ai` floor in pyproject.toml for why these headers reach
+    the log at all. Two separate things put a key there, and this asks the one
+    question that covers both: after the *installed* inspect has redacted
+    *these* headers, is the key still readable?
+
+    * An inspect below the floor redacts nothing, whatever the header is named.
+    * An inspect above it redacts by name, and the rule is a suffix match on a
+      squashed lowercase name. `Ocp-Apim-Subscription-Key` and `Authorization`
+      qualify; `X-Gateway-Key-Id` and `X-Sub` do not, and are logged in full.
+      So a current inspect is not on its own enough.
+
+    Asking after the key rather than after any surviving value is what keeps
+    this from crying wolf. A gateway header set routinely carries something
+    deliberately public next to the secret -- `user: ci-runner` beside the key
+    -- and inspect leaves that readable on purpose. Only the key matters.
+
+    `credentials.resolve` exports the key and the headers together, and the
+    headers are the key substituted into `$API_KEY`, so the key is the one
+    value we can identify rather than guess at. An environment assembled by
+    hand with no key is a caller who pasted literals, which the gateway
+    section of `docs/usage.md` tells them not to do and which skillgauge
+    cannot pick out of a header it never wrote.
+
+    Only the header *names* reach the error. The value is what we are
+    protecting.
+    """
+    key = (os.environ.get(API_KEY_ENV) or "").strip()
+    if not key:
+        return
+
+    try:
+        from inspect_ai.model._model_config import model_args_for_log
+    except ImportError as exc:
+        # Fail closed. This is a private module, so a later inspect may move or
+        # rename it, and a guard that cannot prove redaction has to assume the
+        # worst: the alternative silently drops the protection on exactly the
+        # upgrade nobody treats as risky.
+        raise SystemExit(
+            f"error: skillgauge cannot verify that the installed inspect-ai "
+            f"redacts request headers, because it no longer provides "
+            f"`model_args_for_log`, and {CUSTOM_HEADERS_ENV} is set. Refusing "
+            f"rather than risk writing your gateway key into the eval log. "
+            f"Report this, and meanwhile pin a known-good inspect-ai:\n"
+            f"    pip install 'inspect-ai=={REDACTING_INSPECT}'"
+        ) from exc
+
+    if key not in str(model_args_for_log({"default_headers": dict(headers)})):
+        return
+
+    carrying = sorted(name for name, value in headers.items() if key in value)
+    raise SystemExit(
+        f"error: the installed inspect-ai would write the gateway key into "
+        f"the eval log in plain text, and that log is uploaded as a workflow "
+        f"artifact. It survived redaction in: {', '.join(carrying)}.\n"
+        f"Either the inspect-ai in this environment is older than "
+        f"{REDACTING_INSPECT}, which redacts nothing:\n"
+        f"    pip install --upgrade 'inspect-ai>={REDACTING_INSPECT}'\n"
+        f"or inspect does not read that header name as a credential. It "
+        f"matches on how a name ends, so rename the header in "
+        f"{CUSTOM_HEADERS_ENV} to end in `-key`, `-token`, `-secret` or "
+        f"`-auth` (for example `X-Gateway-Key` rather than `X-Gateway-Key-Id`)."
+    )
+
+
 def model_args(model: str) -> dict:
     """Provider arguments for the configured gateway, if any.
 
@@ -222,4 +296,5 @@ def model_args(model: str) -> dict:
             "gateway needs ANTHROPIC_API_KEY instead. Unset one of them."
         )
 
+    require_redaction(headers)
     return {"default_headers": headers}
