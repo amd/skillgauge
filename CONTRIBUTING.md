@@ -70,12 +70,13 @@ The repo has no pre-commit hooks. The checks below are the ones CI runs.
 
 [.github/workflows/selftest.yml](.github/workflows/selftest.yml) runs on every
 pull request and every push to `main`. It needs no API key, so it runs the same
-way on a pull request from a fork. Run the first three locally before you open a
+way on a pull request from a fork. Run the first four locally before you open a
 pull request:
 
 | CI job | Run it locally with |
 | --- | --- |
 | Unused imports and locals | `ruff check --select F401,F841 skillgauge tests tools` |
+| Formatting | `ruff format --check --diff .`, or `ruff format .` to fix it |
 | Unit tests | `python -m unittest discover -s tests -t .` |
 | Action against a throwaway repo (its step that checks this repo's own references) | `python -m skillgauge structural --docs "*.md,docs/**/*.md"` |
 | Sandbox machinery | `python tools/sandbox_smoketest.py <fixture> --skill <name> --expect-sandbox docker`, against a fixture repo the workflow builds inline |
@@ -96,9 +97,22 @@ The references check is offline. Every relative link in the root markdown files
 and under `docs/` has to resolve, so cite a file in this repo as a relative
 link rather than a bare path, and the check will tell you when it moves.
 
-`ruff` is not a project dependency, so install it yourself (`pip install ruff`,
-or run it as `uvx ruff`). The job selects only those two rules on purpose;
-there is no house formatter to run.
+`ruff` is not a project dependency, so install it yourself. Its version is
+pinned, in `required-version` under `[tool.ruff]` in `pyproject.toml`, and the
+workflow installs the same one. Run it as `uvx ruff@0.17.6`, or install exactly
+that version: Ruff's formatter output changes between releases, and another
+version refuses to run here rather than formatting the tree in a way CI then
+rejects.
+
+Two jobs use it, for two different things. `Unused imports and locals` selects
+only those two rules on purpose, and widening that selection is not a decision
+this repo has taken.
+
+`Formatting` is the house formatter, and it is Ruff's defaults -- 88 columns,
+double quotes -- with nothing configured on top. It covers the whole tree, so
+it also reaches `bootstrap/launch.py` and the Python in fenced blocks under
+`docs/`. Format a change with `ruff format .` before you push it; nothing runs
+it for you, because the repo has no pre-commit hooks.
 
 ## Making changes
 
