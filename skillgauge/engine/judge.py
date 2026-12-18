@@ -360,9 +360,7 @@ async def grade(
 
     parsed = parse_verdict(completion)
     if parsed is None:
-        raise Ungradable(
-            f"judge gave no JSON verdict: {completion[:200]!r}"
-        )
+        raise Ungradable(f"judge gave no JSON verdict: {completion[:200]!r}")
     satisfied, reason = parsed
     return satisfied, f"judge: {reason}"
 

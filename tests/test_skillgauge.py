@@ -110,11 +110,19 @@ def triggers_nothing(**case) -> dict:
 def tier0_dataset(slug: str, **extra) -> dict:
     """The smallest dataset that clears the mandatory coverage bar."""
     evaluations = [
-        {"id": f"{slug}-yes-{i}", TRIGGER_KEY: True, "prompt": f"please do {slug} work {i}"}
+        {
+            "id": f"{slug}-yes-{i}",
+            TRIGGER_KEY: True,
+            "prompt": f"please do {slug} work {i}",
+        }
         for i in range(config.DEFAULT_MIN_POSITIVE)
     ]
     evaluations += [
-        {"id": f"{slug}-no-{i}", TRIGGER_KEY: False, "prompt": f"nothing to do with {slug} {i}"}
+        {
+            "id": f"{slug}-no-{i}",
+            TRIGGER_KEY: False,
+            "prompt": f"nothing to do with {slug} {i}",
+        }
         for i in range(config.DEFAULT_MIN_NEGATIVE)
     ]
     return {EVALUATIONS_KEY: evaluations, **extra}
@@ -226,7 +234,9 @@ class TestTheVersionIsOneNumber(unittest.TestCase):
         # says the regex still matches the file it is aimed at. Run without
         # `__main__`, so loading it does not launch anything.
         launcher = runpy.run_path(str(REPO_ROOT / "bootstrap" / "launch.py"))
-        self.assertEqual(launcher["packaged_version"](REPO_ROOT), skillgauge.__version__)
+        self.assertEqual(
+            launcher["packaged_version"](REPO_ROOT), skillgauge.__version__
+        )
 
 
 class TestEveryRunStepIsPortable(unittest.TestCase):
@@ -305,9 +315,15 @@ class TestTheResultsJobReadsWhyALegWasHeldBack(unittest.TestCase):
         import yaml
 
         workflow = yaml.safe_load(
-            (REPO_ROOT / ".github" / "workflows" / "skill-evals.yml").read_text(encoding="utf-8")
+            (REPO_ROOT / ".github" / "workflows" / "skill-evals.yml").read_text(
+                encoding="utf-8"
+            )
         )
-        [step] = [s for s in workflow["jobs"]["results"]["steps"] if s.get("shell") == "python"]
+        [step] = [
+            s
+            for s in workflow["jobs"]["results"]["steps"]
+            if s.get("shell") == "python"
+        ]
         env = {
             **os.environ,
             "DISCOVER": "success",
@@ -317,8 +333,12 @@ class TestTheResultsJobReadsWhyALegWasHeldBack(unittest.TestCase):
             "SKIPPED": json.dumps(skipped),
         }
         return subprocess.run(
-            [sys.executable, "-c", step["run"]], env=env,
-            capture_output=True, text=True, timeout=60, check=False,
+            [sys.executable, "-c", step["run"]],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
         )
 
     def test_a_missing_gate_label_is_a_warning(self) -> None:
@@ -329,23 +349,35 @@ class TestTheResultsJobReadsWhyALegWasHeldBack(unittest.TestCase):
         self.assertIn("alpha", result.stdout)
 
     def test_a_machine_yml_that_could_not_be_planned_fails_with_its_error(self) -> None:
-        result = self.run_results([
-            {"skill": "alpha", "gate": "enable_gpu_ci"},
-            {"skill": "gamma", "gate": "", "error": "gamma/evals/machine.yml is not valid YAML"},
-        ])
+        result = self.run_results(
+            [
+                {"skill": "alpha", "gate": "enable_gpu_ci"},
+                {
+                    "skill": "gamma",
+                    "gate": "",
+                    "error": "gamma/evals/machine.yml is not valid YAML",
+                },
+            ]
+        )
         self.assertNotEqual(result.returncode, 0)
         output = result.stdout + result.stderr
-        self.assertIn("::error::gamma: gamma/evals/machine.yml is not valid YAML", output)
-        [warning] = [line for line in output.splitlines() if "missing gate label" in line]
+        self.assertIn(
+            "::error::gamma: gamma/evals/machine.yml is not valid YAML", output
+        )
+        [warning] = [
+            line for line in output.splitlines() if "missing gate label" in line
+        ]
         self.assertIn("alpha", warning)
         self.assertNotIn("gamma", warning)
 
     def test_an_error_over_several_lines_stays_one_annotation(self) -> None:
         # A workflow command ends at the first newline, and a YAML error has
         # several; `%` is the escape character, so it is escaped too.
-        result = self.run_results([
-            {"skill": "gamma", "gate": "", "error": "line one\r\nline two at 100%"},
-        ])
+        result = self.run_results(
+            [
+                {"skill": "gamma", "gate": "", "error": "line one\r\nline two at 100%"},
+            ]
+        )
         self.assertIn(
             "::error::gamma: line one%0D%0Aline two at 100%25",
             result.stdout.splitlines(),
@@ -360,18 +392,26 @@ class TestTheResultsJobReadsWhyALegWasHeldBack(unittest.TestCase):
         repo = Repo(self)
         graded = tier0_dataset("gamma")
         graded[EVALUATIONS_KEY].append(
-            {"id": "gamma-graded", TRIGGER_KEY: True, "prompt": "do it",
-             "logs_contain": ["gamma.py"]}
+            {
+                "id": "gamma-graded",
+                TRIGGER_KEY: True,
+                "prompt": "do it",
+                "logs_contain": ["gamma.py"],
+            }
         )
         folder = repo.skill("gamma", dataset=graded)
         repo.activate()
         (folder / "evals" / "machine.yml").write_text("os: [\n", encoding="utf-8")
         with contextlib.redirect_stderr(io.StringIO()):
-            skipped = select_module.plan(["gamma"], routing=False, labels=set())["skipped"]
+            skipped = select_module.plan(["gamma"], routing=False, labels=set())[
+                "skipped"
+            ]
 
         result = self.run_results(skipped)
         self.assertNotEqual(result.returncode, 0)
-        [line] = [line for line in result.stdout.splitlines() if line.startswith("::error::")]
+        [line] = [
+            line for line in result.stdout.splitlines() if line.startswith("::error::")
+        ]
         self.assertTrue(line.startswith("::error::gamma: "), line)
         self.assertIn("machine.yml is not valid YAML", line)
         self.assertNotIn("error: ", line)
@@ -410,8 +450,12 @@ class TestSchemaStaysInSyncWithParser(unittest.TestCase):
     def test_the_flag_is_required_and_discriminates_the_two_shapes(self) -> None:
         for name, value in ((TRIGGERING, True), (NON_TRIGGERING, False)):
             with self.subTest(name):
-                self.assertEqual(self.defs(name)["required"], ["id", "prompt", TRIGGER_KEY])
-                self.assertEqual(self.defs(name)["properties"][TRIGGER_KEY]["const"], value)
+                self.assertEqual(
+                    self.defs(name)["required"], ["id", "prompt", TRIGGER_KEY]
+                )
+                self.assertEqual(
+                    self.defs(name)["properties"][TRIGGER_KEY]["const"], value
+                )
 
     def test_unknown_keys_are_rejected_by_both(self) -> None:
         for name in (TRIGGERING, NON_TRIGGERING):
@@ -563,7 +607,9 @@ class TestMachineRejections(unittest.TestCase):
         # Saying nothing about platforms still means the repo's platforms.
         self.assertEqual(labelled["os"], ["Linux", "Windows"])
 
-    def test_structural_checks_report_a_broken_machine_file_rather_than_raising(self) -> None:
+    def test_structural_checks_report_a_broken_machine_file_rather_than_raising(
+        self,
+    ) -> None:
         # `skillgauge structural` has to survey every skill, so one bad file is
         # a reported error, not an abandoned run.
         (self.repo.root / "demo-skill" / "evals" / "machine.yml").write_text(
@@ -779,9 +825,7 @@ class TestASingleSkillIsItsOwnRoom(unittest.TestCase):
         # turns "said nothing" into the one skill there is.
         self.repo.activate()  # registers the cleanup that restores the config
         cli._configure(
-            cli.build_parser().parse_args(
-                ["--repo", str(self.repo.root), "routing"]
-            )
+            cli.build_parser().parse_args(["--repo", str(self.repo.root), "routing"])
         )
         self.assertEqual(config.active().routing_room, ("only-skill",))
 
@@ -851,7 +895,9 @@ class TestCommands(unittest.TestCase):
     def test_neither_grader_has_a_mode_flag(self) -> None:
         for command in ("routing", "behavioral"):
             with self.subTest(command):
-                self.assertFalse(hasattr(cli.build_parser().parse_args([command]), "mode"))
+                self.assertFalse(
+                    hasattr(cli.build_parser().parse_args([command]), "mode")
+                )
 
     def test_behavioral_does_not_take_routing_flags(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()):
@@ -901,8 +947,6 @@ class TestDeadline(unittest.TestCase):
         self.assertIn("--timeout of 1s", bound.message())
 
 
-
-
 class TestCredentialResolution(unittest.TestCase):
     """Which credential a graded job runs with, and what it refuses to do."""
 
@@ -931,7 +975,9 @@ class TestCredentialResolution(unittest.TestCase):
         return fetch
 
     def test_a_key_is_exported_as_the_key(self) -> None:
-        exported = credentials.resolve({"API_KEY": " sk-ant-a-key ", "SECRET_NAME": "K"})
+        exported = credentials.resolve(
+            {"API_KEY": " sk-ant-a-key ", "SECRET_NAME": "K"}
+        )
         self.assertEqual(exported, {"ANTHROPIC_API_KEY": "sk-ant-a-key"})
 
     def test_a_gateway_key_carries_its_base_url_and_headers(self) -> None:
@@ -943,7 +989,9 @@ class TestCredentialResolution(unittest.TestCase):
                 "API_CUSTOM_HEADERS": "Ocp-Apim-Subscription-Key: $API_KEY",
             }
         )
-        self.assertEqual(exported["ANTHROPIC_BASE_URL"], "https://gateway.example/Anthropic")
+        self.assertEqual(
+            exported["ANTHROPIC_BASE_URL"], "https://gateway.example/Anthropic"
+        )
         self.assertEqual(
             exported["ANTHROPIC_CUSTOM_HEADERS"], "Ocp-Apim-Subscription-Key: the-key"
         )
@@ -951,7 +999,11 @@ class TestCredentialResolution(unittest.TestCase):
     def test_an_empty_secret_names_the_secret_and_the_environment(self) -> None:
         with self.assertRaises(credentials.CredentialError) as raised:
             credentials.resolve(
-                {"API_KEY": "", "SECRET_NAME": "MY_KEY", "ENVIRONMENT": "behavioral-instinct"}
+                {
+                    "API_KEY": "",
+                    "SECRET_NAME": "MY_KEY",
+                    "ENVIRONMENT": "behavioral-instinct",
+                }
             )
         self.assertIn("MY_KEY", str(raised.exception))
         self.assertIn("behavioral-instinct", str(raised.exception))
@@ -995,7 +1047,8 @@ class TestCredentialResolution(unittest.TestCase):
     def test_federation_needs_the_whole_triple(self) -> None:
         with self.assertRaises(credentials.CredentialError) as raised:
             credentials.resolve(
-                {**self.RUNNER, "FEDERATION_RULE_ID": "fdrl_rule"}, fetch=self.recorder([])
+                {**self.RUNNER, "FEDERATION_RULE_ID": "fdrl_rule"},
+                fetch=self.recorder([]),
             )
         self.assertIn("federation_organization_id", str(raised.exception))
         self.assertIn("federation_service_account_id", str(raised.exception))
@@ -1005,7 +1058,11 @@ class TestCredentialResolution(unittest.TestCase):
             with self.subTest(contradiction=contradiction):
                 with self.assertRaises(credentials.CredentialError) as raised:
                     credentials.resolve(
-                        {**self.RUNNER, **self.RULE, contradiction: "https://gateway.example"},
+                        {
+                            **self.RUNNER,
+                            **self.RULE,
+                            contradiction: "https://gateway.example",
+                        },
                         fetch=self.recorder([]),
                     )
                 self.assertIn("api.anthropic.com", str(raised.exception))
@@ -1014,7 +1071,9 @@ class TestCredentialResolution(unittest.TestCase):
         def refuse(url, *, data=None, headers=None):
             if "idtoken" in url:
                 return json.dumps({"value": "the.jwt.value"}).encode("utf-8")
-            raise credentials.CredentialError(f"{url} returned 401: Authentication failed")
+            raise credentials.CredentialError(
+                f"{url} returned 401: Authentication failed"
+            )
 
         with self.assertRaises(credentials.CredentialError) as raised:
             credentials.resolve({**self.RUNNER, **self.RULE}, fetch=refuse)
@@ -1028,9 +1087,11 @@ class TestCredentialResolution(unittest.TestCase):
             github_env.touch()
             environment = {**self.RUNNER, **self.RULE, "GITHUB_ENV": str(github_env)}
             stdout = io.StringIO()
-            with mock.patch.dict(os.environ, environment, clear=True), mock.patch.object(
-                credentials, "_http", self.recorder(calls)
-            ), contextlib.redirect_stdout(stdout):
+            with (
+                mock.patch.dict(os.environ, environment, clear=True),
+                mock.patch.object(credentials, "_http", self.recorder(calls)),
+                contextlib.redirect_stdout(stdout),
+            ):
                 self.assertEqual(credentials.main(), 0)
 
             printed = stdout.getvalue()
@@ -1054,9 +1115,11 @@ class TestCredentialResolution(unittest.TestCase):
                 "GITHUB_ENV": str(github_env),
             }
             stdout, stderr = io.StringIO(), io.StringIO()
-            with mock.patch.dict(os.environ, environment, clear=True), contextlib.redirect_stdout(
-                stdout
-            ), contextlib.redirect_stderr(stderr):
+            with (
+                mock.patch.dict(os.environ, environment, clear=True),
+                contextlib.redirect_stdout(stdout),
+                contextlib.redirect_stderr(stderr),
+            ):
                 self.assertEqual(credentials.main(["--reusable"]), 0)
 
             self.assertNotIn("the-gateway-key", stdout.getvalue() + stderr.getvalue())
@@ -1072,7 +1135,9 @@ class TestCredentialResolution(unittest.TestCase):
         self.assertIn("no key is configured", str(raised.exception))
         self.assertEqual(credentials.resolve_for_reusable({"EXPECT_KEY": "false"}), {})
 
-    def test_running_credentials_as_a_script_does_not_shadow_stdlib_select(self) -> None:
+    def test_running_credentials_as_a_script_does_not_shadow_stdlib_select(
+        self,
+    ) -> None:
         # Graded jobs run this file by path, which puts the package directory on
         # sys.path. A module named select.py would shadow the stdlib and this
         # import would die.
@@ -1095,9 +1160,7 @@ class TestCredentialResolution(unittest.TestCase):
                     "FEDERATION_RULE_ID": "",
                 },
             )
-        self.assertEqual(
-            completed.returncode, 0, completed.stderr or completed.stdout
-        )
+        self.assertEqual(completed.returncode, 0, completed.stderr or completed.stdout)
 
 
 class TestActionLauncher(unittest.TestCase):
@@ -1114,7 +1177,9 @@ class TestActionLauncher(unittest.TestCase):
     def test_it_installs_from_the_action_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
-            (root / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
+            (root / "pyproject.toml").write_text(
+                "[project]\nname = 'x'\n", encoding="utf-8"
+            )
             with mock.patch.dict(os.environ, {"SKILLGAUGE_ACTION_PATH": str(root)}):
                 self.assertEqual(self.module.action_root(), root)
 
@@ -1279,9 +1344,7 @@ class TestSelection(unittest.TestCase):
     def test_with_no_routing_set_nothing_buys_a_routing_run(self) -> None:
         self.repo.reactivate(routing_room="")
         self.assertFalse(select_module.routing_needed({"alpha/SKILL.md"}))
-        self.assertFalse(
-            select_module.routing_needed({".github/workflows/evals.yml"})
-        )
+        self.assertFalse(select_module.routing_needed({".github/workflows/evals.yml"}))
 
     def test_a_gated_leg_is_reported_rather_than_run(self) -> None:
         self.gpu()
@@ -1292,7 +1355,9 @@ class TestSelection(unittest.TestCase):
         self.assertEqual(held["skipped"], [{"skill": "alpha", "gate": "enable_gpu_ci"}])
         self.assertEqual(held["gates"], ["enable_gpu_ci"])
 
-        labelled = select_module.plan(["alpha"], routing=False, labels={"enable_gpu_ci"})
+        labelled = select_module.plan(
+            ["alpha"], routing=False, labels={"enable_gpu_ci"}
+        )
         self.assertEqual(labelled["skipped"], [])
         self.assertEqual(len(labelled["scoped"]), 1)
         self.assertEqual(labelled["scoped"][0]["environment"], "gpu-evals")
@@ -1301,14 +1366,18 @@ class TestSelection(unittest.TestCase):
             ["self-hosted", "gpu", "Linux"],
         )
 
-        forced = select_module.plan(["alpha"], routing=False, labels=set(), ignore_gates=True)
+        forced = select_module.plan(
+            ["alpha"], routing=False, labels=set(), ignore_gates=True
+        )
         self.assertEqual(len(forced["scoped"]), 1)
 
     def test_credentials_split_the_two_matrices(self) -> None:
         # A job's credentials are fixed before its matrix expands, so legs that
         # read a scoped environment cannot share a job with legs that do not.
         self.gpu()
-        plan = select_module.plan(["alpha", "beta"], routing=True, labels={"enable_gpu_ci"})
+        plan = select_module.plan(
+            ["alpha", "beta"], routing=True, labels={"enable_gpu_ci"}
+        )
         self.assertTrue(all("environment" not in leg for leg in plan["default"]))
         self.assertTrue(all("environment" in leg for leg in plan["scoped"]))
         self.assertEqual([leg["skill"] for leg in plan["scoped"]], ["alpha"])
@@ -1350,7 +1419,9 @@ class TestSelection(unittest.TestCase):
         self.gpu("alpha")
         self.gpu("gamma")
         plan = select_module.plan(["alpha", "gamma"], routing=False, labels=set())
-        self.assertEqual([item["skill"] for item in plan["skipped"]], ["alpha", "gamma"])
+        self.assertEqual(
+            [item["skill"] for item in plan["skipped"]], ["alpha", "gamma"]
+        )
         self.assertEqual(plan["gates"], ["enable_gpu_ci"])
 
     def unreadable_machine_yml(self) -> None:
@@ -1385,7 +1456,9 @@ class TestSelection(unittest.TestCase):
         [broken] = [item for item in plan["skipped"] if item["skill"] == "gamma"]
         self.assertIn("could not be read", broken["error"])
 
-    def test_a_machine_yml_the_runner_may_not_open_does_not_drop_the_matrix(self) -> None:
+    def test_a_machine_yml_the_runner_may_not_open_does_not_drop_the_matrix(
+        self,
+    ) -> None:
         # The same OSError as the file-mode test above, on every platform and
         # as root, where file modes do not stop the read.
         self.repo.skill("gamma", dataset=self.graded)
@@ -1398,31 +1471,41 @@ class TestSelection(unittest.TestCase):
                 raise PermissionError(13, "Permission denied", str(path))
             return read_text(path, *args, **kwargs)
 
-        with mock.patch.object(Path, "read_text", denied), \
-                contextlib.redirect_stderr(io.StringIO()):
+        with (
+            mock.patch.object(Path, "read_text", denied),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
             plan = select_module.plan(["alpha", "gamma"], routing=False, labels=set())
         self.assertIn("alpha", [leg["skill"] for leg in plan["default"]])
         [broken] = [item for item in plan["skipped"] if item["skill"] == "gamma"]
         self.assertIn("could not be read", broken["error"])
         self.assertIn("Permission denied", broken["error"])
 
-    def test_yaml_the_parser_rejects_without_a_yaml_error_does_not_drop_the_matrix(self) -> None:
+    def test_yaml_the_parser_rejects_without_a_yaml_error_does_not_drop_the_matrix(
+        self,
+    ) -> None:
         # Each of these is rejected with something other than a YAMLError:
         # ValueError, AttributeError, KeyError, and RecursionError for nesting
         # deeper than the interpreter allows.
-        for name, text in (("date", "labels: 2001-13-45\n"),
-                           ("timestamp tag", "labels: !!timestamp x\n"),
-                           ("bool tag", "labels: !!bool x\n"),
-                           ("nesting", "labels: " + "[" * 2_000 + "\n")):
+        for name, text in (
+            ("date", "labels: 2001-13-45\n"),
+            ("timestamp tag", "labels: !!timestamp x\n"),
+            ("bool tag", "labels: !!bool x\n"),
+            ("nesting", "labels: " + "[" * 2_000 + "\n"),
+        ):
             with self.subTest(name):
                 self.repo.skill("gamma", dataset=self.graded)
                 (self.repo.root / "gamma" / "evals" / "machine.yml").write_text(
                     text, encoding="utf-8"
                 )
                 with contextlib.redirect_stderr(io.StringIO()):
-                    plan = select_module.plan(["alpha", "gamma"], routing=False, labels=set())
+                    plan = select_module.plan(
+                        ["alpha", "gamma"], routing=False, labels=set()
+                    )
                 self.assertIn("alpha", [leg["skill"] for leg in plan["default"]])
-                [broken] = [item for item in plan["skipped"] if item["skill"] == "gamma"]
+                [broken] = [
+                    item for item in plan["skipped"] if item["skill"] == "gamma"
+                ]
                 self.assertIn("not valid YAML", broken["error"])
 
     def test_a_machine_yml_that_cannot_be_read_is_a_structural_error(self) -> None:
@@ -1434,8 +1517,12 @@ class TestSelection(unittest.TestCase):
             "os: [\n", encoding="utf-8"
         )
         errors = datasets.structural_errors(["gamma", "zeta"])
-        self.assertTrue(any("gamma" in e and "could not be read" in e for e in errors), errors)
-        self.assertTrue(any("zeta" in e and "not valid YAML" in e for e in errors), errors)
+        self.assertTrue(
+            any("gamma" in e and "could not be read" in e for e in errors), errors
+        )
+        self.assertTrue(
+            any("zeta" in e and "not valid YAML" in e for e in errors), errors
+        )
 
 
 class TestWhatABranchChanged(unittest.TestCase):
@@ -1488,7 +1575,10 @@ class TestWhatABranchChanged(unittest.TestCase):
         pull request event hands CI.
         """
         self.git("checkout", "--quiet", "-b", "touches-alpha")
-        self.write("alpha/SKILL.md", "---\nname: alpha\ndescription: Does alpha things now.\n---\n")
+        self.write(
+            "alpha/SKILL.md",
+            "---\nname: alpha\ndescription: Does alpha things now.\n---\n",
+        )
         head = self.commit("edit one skill")
 
         self.git("checkout", "--quiet", "main")
@@ -1510,11 +1600,15 @@ class TestWhatABranchChanged(unittest.TestCase):
             self.git("diff", "--name-only", base, head).splitlines(),
         )
         self.assertEqual(
-            select_module.select_from_changes(set(select_module.changed_paths(base, head))),
+            select_module.select_from_changes(
+                set(select_module.changed_paths(base, head))
+            ),
             ["alpha"],
         )
 
-    def test_a_branch_that_does_touch_an_infra_path_still_re_runs_everything(self) -> None:
+    def test_a_branch_that_does_touch_an_infra_path_still_re_runs_everything(
+        self,
+    ) -> None:
         self.git("checkout", "--quiet", "-b", "touches-the-harness")
         self.write(".github/workflows/evals.yml", "name: evals\n")
         head = self.commit("edit the harness")
@@ -1531,7 +1625,10 @@ class TestWhatABranchChanged(unittest.TestCase):
         # slow run; selecting too little ships an untested change.
         self.git("checkout", "--quiet", "--orphan", "elsewhere")
         self.git("rm", "-rq", "--cached", ".")
-        self.write("beta/SKILL.md", "---\nname: beta\ndescription: Does beta things now.\n---\n")
+        self.write(
+            "beta/SKILL.md",
+            "---\nname: beta\ndescription: Does beta things now.\n---\n",
+        )
         head = self.commit("a history of its own")
 
         stderr = io.StringIO()
@@ -1550,7 +1647,9 @@ class TestCaseExpectations(unittest.TestCase):
         self.assertEqual(cases[0].expect_skill, "demo-skill")
         self.assertEqual(cases[0].category, "positive")
 
-    def test_a_non_triggering_evaluation_is_a_near_miss_for_the_owning_skill(self) -> None:
+    def test_a_non_triggering_evaluation_is_a_near_miss_for_the_owning_skill(
+        self,
+    ) -> None:
         cases, errors = parse(triggers_nothing(id="a", prompt="p"))
         self.assertEqual(errors, [])
         self.assertIsNone(cases[0].expect_skill)
@@ -1650,7 +1749,9 @@ class TestDatasetRejections(unittest.TestCase):
         self.assertIn("belongs to no skill", errors[0])
 
     def test_string_lists_reject_a_bare_string(self) -> None:
-        _, errors = parse(triggers(id="a", prompt="p", expected_behavior="do the thing"))
+        _, errors = parse(
+            triggers(id="a", prompt="p", expected_behavior="do the thing")
+        )
         self.assertTrue(any("array of non-empty strings" in e for e in errors), errors)
 
     def test_duplicate_ids_are_found(self) -> None:
@@ -1730,7 +1831,9 @@ class TestTheBodyLimitIsTheRepos(unittest.TestCase):
     def test_a_raised_limit_accepts_what_the_default_rejects(self) -> None:
         self._skill_with_body("long-skill", 600)
         self.repo.activate()
-        self.assertTrue(any("body is" in e for e in structure.skill_errors("long-skill")))
+        self.assertTrue(
+            any("body is" in e for e in structure.skill_errors("long-skill"))
+        )
         self.repo.reactivate(max_body_lines=1000)
         self.assertEqual(
             [e for e in structure.skill_errors("long-skill") if "body is" in e], []
@@ -1764,7 +1867,9 @@ class TestTheBodyLimitIsTheRepos(unittest.TestCase):
         for name in ("skillgauge.json", "skillscope.json"):
             (folder / name).write_text('{"max_body_lines": 0}', encoding="utf-8")
         self.repo.activate()
-        self.assertTrue(any("body is" in e for e in structure.skill_errors("long-skill")))
+        self.assertTrue(
+            any("body is" in e for e in structure.skill_errors("long-skill"))
+        )
 
     def test_a_limit_that_is_not_a_count_is_refused(self) -> None:
         for value in ("-1", "lots", "1.5"):
@@ -1843,13 +1948,17 @@ class TestTheBodyLimitIsTheRepos(unittest.TestCase):
         """
         self._skill_with_body("long-skill", 600)
         for key in (
-            "SKILLGAUGE_MAX_BODY_LINES", "SKILLGAUGE_BODY_LINES",
-            "SKILLSCOPE_MAX_BODY_LINES", "SKILLSCOPE_BODY_LINES",
+            "SKILLGAUGE_MAX_BODY_LINES",
+            "SKILLGAUGE_BODY_LINES",
+            "SKILLSCOPE_MAX_BODY_LINES",
+            "SKILLSCOPE_BODY_LINES",
         ):
             os.environ[key] = "0"
             self.addCleanup(os.environ.pop, key, None)
         self.repo.activate()
-        self.assertTrue(any("body is" in e for e in structure.skill_errors("long-skill")))
+        self.assertTrue(
+            any("body is" in e for e in structure.skill_errors("long-skill"))
+        )
 
     def test_the_flag_reaches_the_check_through_argparse(self) -> None:
         """End to end, the way CI runs it: a flag, not a config object.
@@ -1995,14 +2104,15 @@ class TestTheDatasetBarIsTheRepos(unittest.TestCase):
         """
         folder = self.repo.skill("bare-skill")
         for name in (
-            "skillgauge.json", "skillscope.json", "config.yml",
-            "evals/skillgauge.yml", "evals/skillscope.yml",
+            "skillgauge.json",
+            "skillscope.json",
+            "config.yml",
+            "evals/skillgauge.yml",
+            "evals/skillscope.yml",
         ):
             path = folder / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(
-                '{"min_positive": 0, "min_negative": 0}', encoding="utf-8"
-            )
+            path.write_text('{"min_positive": 0, "min_negative": 0}', encoding="utf-8")
         self.repo.activate()
         errors = datasets.tier0_errors("bare-skill", [])
         self.assertEqual(len(errors), 1)
@@ -2017,8 +2127,10 @@ class TestTheDatasetBarIsTheRepos(unittest.TestCase):
         """
         self.repo.skill("bare-skill")
         for key in (
-            "SKILLGAUGE_MIN_POSITIVE", "SKILLGAUGE_MIN_NEGATIVE",
-            "SKILLSCOPE_MIN_POSITIVE", "SKILLSCOPE_MIN_NEGATIVE",
+            "SKILLGAUGE_MIN_POSITIVE",
+            "SKILLGAUGE_MIN_NEGATIVE",
+            "SKILLSCOPE_MIN_POSITIVE",
+            "SKILLSCOPE_MIN_NEGATIVE",
         ):
             os.environ[key] = "0"
             self.addCleanup(os.environ.pop, key, None)
@@ -2103,7 +2215,9 @@ class TestExtendedDataset(unittest.TestCase):
     def test_extended_cases_are_marked_and_others_are_not(self) -> None:
         cases = {c.id: c for c in self.load(self.extra(), extended=True)}
         self.assertTrue(cases["extended-one"].extended)
-        self.assertFalse(any(c.extended for c in cases.values() if c.id != "extended-one"))
+        self.assertFalse(
+            any(c.extended for c in cases.values() if c.id != "extended-one")
+        )
 
     def test_a_missing_file_is_not_an_error(self) -> None:
         self.assertTrue(self.load(None, extended=True))
@@ -2151,7 +2265,9 @@ class TestWholeRepoStructure(unittest.TestCase):
     def test_duplicate_ids_across_skills_are_caught(self) -> None:
         # Ids are repo-wide because routing pools every listed skill's cases.
         self.repo.skill("gamma", dataset=tier0_dataset("alpha"))
-        self.assertTrue(any("duplicate case id" in e for e in datasets.structural_errors()))
+        self.assertTrue(
+            any("duplicate case id" in e for e in datasets.structural_errors())
+        )
 
     def test_a_workspace_pointing_nowhere_is_caught(self) -> None:
         dataset = tier0_dataset("delta")
@@ -2179,7 +2295,6 @@ class TestWholeRepoStructure(unittest.TestCase):
         cases = datasets.routing_cases(list(listed))
         covered = {case.expect_skill for case in cases if case.expect_skill}
         self.assertEqual(sorted(covered), sorted(listed))
-
 
     def test_the_shipped_negatives_pool_parses(self) -> None:
         shared = datasets.load_shared_negatives()
@@ -2262,11 +2377,15 @@ class TestTheGateAPaidRunPassesFirst(unittest.TestCase):
     def test_the_docs_tree_waits_for_the_repo_wide_check(self) -> None:
         # --docs is a repo's own markdown, so it belongs to no skill's run.
         self.repo.reactivate(docs="*.md")
-        (self.repo.root / "README.md").write_text("[gone](./nowhere.md)\n", encoding="utf-8")
+        (self.repo.root / "README.md").write_text(
+            "[gone](./nowhere.md)\n", encoding="utf-8"
+        )
         self.assertIn("README.md", self.fails(cli._structural_or_exit))
         self.assertEqual(cli._structural_or_exit(["alpha"]), [])
 
-    def test_a_duplicate_id_outside_the_scope_is_the_repo_wide_checks_business(self) -> None:
+    def test_a_duplicate_id_outside_the_scope_is_the_repo_wide_checks_business(
+        self,
+    ) -> None:
         self.repo.skill("gamma", dataset=tier0_dataset("alpha"))
         self.assertEqual(datasets.structural_errors(["alpha"]), [])
         self.assertTrue(
@@ -2308,7 +2427,10 @@ class TestSkillStructure(unittest.TestCase):
         # check with a traceback.
         for name, frontmatter in (
             ("date", "name: demo-skill\ndescription: d\nupdated: 2001-13-45"),
-            ("timestamp tag", "name: demo-skill\ndescription: d\nupdated: !!timestamp x"),
+            (
+                "timestamp tag",
+                "name: demo-skill\ndescription: d\nupdated: !!timestamp x",
+            ),
             ("bool tag", "name: demo-skill\ndescription: d\ndraft: !!bool x"),
             ("nesting", "name: demo-skill\ndescription: " + "[" * 2_000),
         ):
@@ -2338,9 +2460,7 @@ class TestSkillStructure(unittest.TestCase):
 
     def test_a_name_that_is_not_lowercase_with_hyphens_is_reported(self) -> None:
         self.repo.skill("Demo_Skill", dataset=tier0_dataset("odd"))
-        self.assertTrue(
-            any("lowercase-with-hyphens" in e for e in structure.errors())
-        )
+        self.assertTrue(any("lowercase-with-hyphens" in e for e in structure.errors()))
 
     def test_a_name_longer_than_the_format_allows_is_reported(self) -> None:
         long_name = "a" * (structure.MAX_NAME_LENGTH + 1)
@@ -2359,14 +2479,18 @@ class TestSkillStructure(unittest.TestCase):
         )
         self.assertTrue(any("`description` is" in e for e in structure.errors()))
 
-    def test_a_body_past_the_limit_is_reference_material_in_the_wrong_file(self) -> None:
+    def test_a_body_past_the_limit_is_reference_material_in_the_wrong_file(
+        self,
+    ) -> None:
         lines = "\n".join(f"line {i}" for i in range(config.DEFAULT_MAX_BODY_LINES + 1))
         self.declares("name: demo-skill\ndescription: Does things.", f"\n{lines}\n")
         self.assertTrue(any("sibling files" in e for e in structure.errors()))
 
     def test_blank_lines_around_the_body_do_not_count_against_it(self) -> None:
         lines = "\n".join(f"line {i}" for i in range(config.DEFAULT_MAX_BODY_LINES))
-        self.declares("name: demo-skill\ndescription: Does things.", f"\n\n{lines}\n\n\n")
+        self.declares(
+            "name: demo-skill\ndescription: Does things.", f"\n\n{lines}\n\n\n"
+        )
         self.assertEqual(structure.errors(), [])
 
     def test_a_globbed_directory_with_no_skill_file_is_passed_over(self) -> None:
@@ -2390,7 +2514,8 @@ class TestSkillStructure(unittest.TestCase):
             skill_files="skill-card.md", skill_sections="Description,Owner,License"
         )
         (self.folder / "skill-card.md").write_text(
-            "# Skill Card\n\n## Description\n\nWhat it does.\n\n## Owner\n\n", encoding="utf-8"
+            "# Skill Card\n\n## Description\n\nWhat it does.\n\n## Owner\n\n",
+            encoding="utf-8",
         )
         errors = structure.errors()
         self.assertEqual(len(errors), 2, errors)
@@ -2542,7 +2667,9 @@ class TestAnchors(unittest.TestCase):
         )
 
     def test_a_repeated_heading_is_suffixed(self) -> None:
-        self.assertEqual(references.anchors("## Dup\n## Dup\n## Dup\n"), {"dup", "dup-1", "dup-2"})
+        self.assertEqual(
+            references.anchors("## Dup\n## Dup\n## Dup\n"), {"dup", "dup-1", "dup-2"}
+        )
 
     def test_a_heading_inside_a_fence_is_a_comment_not_a_heading(self) -> None:
         self.assertEqual(references.anchors("```\n# Shell Comment\n```\n"), set())
@@ -2568,7 +2695,10 @@ class TestInternalReferences(unittest.TestCase):
     def test_a_link_to_a_file_that_exists_is_fine(self) -> None:
         self.write("reference.md", "# Reference\n")
         self.write("scripts/detect.py", "print('hi')\n")
-        self.write("SKILL.md", "[ref](./reference.md) [script](scripts/detect.py) [dir](scripts)\n")
+        self.write(
+            "SKILL.md",
+            "[ref](./reference.md) [script](scripts/detect.py) [dir](scripts)\n",
+        )
         self.assertEqual(self.errors(), [])
 
     def test_a_link_to_a_file_that_does_not_exist_is_reported(self) -> None:
@@ -2617,7 +2747,9 @@ class TestInternalReferences(unittest.TestCase):
         self.assertEqual(self.errors(), [])
 
     def test_only_skill_markdown_is_read_until_docs_says_otherwise(self) -> None:
-        (self.repo.root / "README.md").write_text("[gone](./nowhere.md)\n", encoding="utf-8")
+        (self.repo.root / "README.md").write_text(
+            "[gone](./nowhere.md)\n", encoding="utf-8"
+        )
         self.assertEqual(self.errors(), [])
         self.repo.reactivate(docs="*.md")
         errors = self.errors()
@@ -2715,7 +2847,9 @@ class TestExternalProbe(unittest.TestCase):
         # simply does not serve.
         self.assertEqual(self.probe(HEAD=TimeoutError("timed out"), GET=200), "")
 
-    def test_what_is_reported_is_what_a_reader_following_the_link_would_get(self) -> None:
+    def test_what_is_reported_is_what_a_reader_following_the_link_would_get(
+        self,
+    ) -> None:
         detail = self.probe(HEAD=self.http_error(405), GET=self.http_error(410))
         self.assertEqual(detail, "HTTP 410")
 
@@ -2812,7 +2946,9 @@ class TestActivationDetection(unittest.TestCase):
     def event(self, tool: str, tool_input: dict) -> dict:
         return {
             "type": "assistant",
-            "message": {"content": [{"type": "tool_use", "name": tool, "input": tool_input}]},
+            "message": {
+                "content": [{"type": "tool_use", "name": tool, "input": tool_input}]
+            },
         }
 
     def test_skill_tool_call_is_an_activation(self) -> None:
@@ -2836,7 +2972,9 @@ class TestActivationDetection(unittest.TestCase):
         self.assertIsNone(routing.detect_activation(event, self.SKILLS))
 
     def test_reading_a_skill_body_counts_only_without_a_skill_tool(self) -> None:
-        event = self.event("Read", {"file_path": "/tmp/x/.claude/skills/local-ai-use/SKILL.md"})
+        event = self.event(
+            "Read", {"file_path": "/tmp/x/.claude/skills/local-ai-use/SKILL.md"}
+        )
         self.assertEqual(
             routing.detect_activation(event, self.SKILLS, allow_body_path=True),
             "local-ai-use",
@@ -2865,9 +3003,9 @@ class TestActivationDetection(unittest.TestCase):
         self.assertTrue(
             routing._is_skills_inspection('{"path": ".claude/skills"}', self.SKILLS)
         )
-        self.assertFalse(routing._is_skills_inspection('{"path": "src/main.py"}', self.SKILLS))
-
-
+        self.assertFalse(
+            routing._is_skills_inspection('{"path": "src/main.py"}', self.SKILLS)
+        )
 
 
 class TestPromptTemplating(unittest.TestCase):
@@ -2886,12 +3024,16 @@ class TestPromptTemplating(unittest.TestCase):
 
 def stream(*tool_calls: tuple[str, dict], result: str = "done") -> list[dict]:
     """Synthetic stream-json events, shaped like the CLI's output."""
-    events: list[dict] = [{"type": "system", "subtype": "init", "tools": ["Bash", "Skill"]}]
+    events: list[dict] = [
+        {"type": "system", "subtype": "init", "tools": ["Bash", "Skill"]}
+    ]
     for name, tool_input in tool_calls:
         events.append(
             {
                 "type": "assistant",
-                "message": {"content": [{"type": "tool_use", "name": name, "input": tool_input}]},
+                "message": {
+                    "content": [{"type": "tool_use", "name": name, "input": tool_input}]
+                },
             }
         )
     events.append({"type": "result", "result": result})
@@ -3056,8 +3198,12 @@ class TestEngineSkillFailureIsContained(unittest.TestCase):
 
     def test_a_skill_that_cannot_run_becomes_failed_outcomes(self) -> None:
         cases = [
-            datasets.Case(id="a", prompt="p", skill="broken", skill_should_trigger=True),
-            datasets.Case(id="b", prompt="q", skill="broken", skill_should_trigger=True),
+            datasets.Case(
+                id="a", prompt="p", skill="broken", skill_should_trigger=True
+            ),
+            datasets.Case(
+                id="b", prompt="q", skill="broken", skill_should_trigger=True
+            ),
         ]
         outcomes = engine_behavioral._failed(cases[0].skill, cases, "no compose file")
         self.assertEqual([o.id for o in outcomes], ["a", "b"])
@@ -3067,9 +3213,13 @@ class TestEngineSkillFailureIsContained(unittest.TestCase):
         # call itself green.
         self.assertTrue(all(o.checks == [] for o in outcomes))
 
-    def test_a_failed_skill_is_an_outage_only_when_its_detail_reads_as_one(self) -> None:
+    def test_a_failed_skill_is_an_outage_only_when_its_detail_reads_as_one(
+        self,
+    ) -> None:
         case = datasets.Case(id="c", skill="s", prompt="p", skill_should_trigger=True)
-        [outage] = engine_behavioral._failed("s", [case], "upstream 502 gateway timeout")
+        [outage] = engine_behavioral._failed(
+            "s", [case], "upstream 502 gateway timeout"
+        )
         [plain] = engine_behavioral._failed("s", [case], "no such file")
         self.assertTrue(outage.degraded)
         self.assertFalse(plain.degraded)
@@ -3117,7 +3267,10 @@ class TestEngineInstallHint(unittest.TestCase):
     def test_it_names_the_requested_engine(self) -> None:
         # Naming `inspect` regardless sent a Windows CI job looking for a flag
         # it had never passed -- it had asked for claude-code-no-sandbox.
-        self.assertIn("--engine claude-code-no-sandbox", engine_module.install_hint("claude-code-no-sandbox"))
+        self.assertIn(
+            "--engine claude-code-no-sandbox",
+            engine_module.install_hint("claude-code-no-sandbox"),
+        )
 
     def test_it_points_at_a_command_that_would_actually_help(self) -> None:
         # It said "reinstall" while the engine was a required dependency,
@@ -3277,7 +3430,9 @@ class TestTaskTimeLimit(unittest.TestCase):
     def test_a_tiny_budget_still_gets_a_usable_limit(self) -> None:
         # Never negative, never zero: a nonsense limit would fail the sample
         # instantly and look like the agent doing nothing.
-        self.assertGreaterEqual(engine_behavioral.task_time_limit(deadline.Deadline(5)), 60)
+        self.assertGreaterEqual(
+            engine_behavioral.task_time_limit(deadline.Deadline(5)), 60
+        )
 
     def test_no_deadline_means_no_limit(self) -> None:
         self.assertIsNone(engine_behavioral.task_time_limit(None))
@@ -3321,7 +3476,11 @@ class TestShellPrefixProbe(unittest.TestCase):
 
         with mock.patch.dict(
             sys.modules,
-            {"inspect_ai.util": mock.MagicMock(sandbox=lambda: _Sandbox(), store=_Store)},
+            {
+                "inspect_ai.util": mock.MagicMock(
+                    sandbox=lambda: _Sandbox(), store=_Store
+                )
+            },
         ):
             return asyncio.run(t.shell_prefix())
 
@@ -3329,7 +3488,9 @@ class TestShellPrefixProbe(unittest.TestCase):
         # WinError 2 here took the whole task down and reported 0/0
         # expectations, which reads as the harness being broken.
         self.assertEqual(
-            self._probe(FileNotFoundError(2, "The system cannot find the file specified")),
+            self._probe(
+                FileNotFoundError(2, "The system cannot find the file specified")
+            ),
             engine_tools.WINDOWS_SHELL,
         )
 
@@ -3350,7 +3511,10 @@ class TestClaudeCodeRefusesTheHostsFilesystem(unittest.TestCase):
 
     def setUp(self) -> None:
         # The old spelling too: it is read when the new one is unset.
-        for name in (engine_sandbox.SANDBOX_ENV, envvars.old_name(engine_sandbox.SANDBOX_ENV)):
+        for name in (
+            engine_sandbox.SANDBOX_ENV,
+            envvars.old_name(engine_sandbox.SANDBOX_ENV),
+        ):
             self.addCleanup(os.environ.pop, name, None)
             os.environ.pop(name, None)
         # Two different levers, and this class is about the second one.
@@ -3682,7 +3846,10 @@ class TestEngineSandboxSelection(unittest.TestCase):
 
     def setUp(self) -> None:
         # The old spelling too: it is read when the new one is unset.
-        for name in (engine_sandbox.SANDBOX_ENV, envvars.old_name(engine_sandbox.SANDBOX_ENV)):
+        for name in (
+            engine_sandbox.SANDBOX_ENV,
+            envvars.old_name(engine_sandbox.SANDBOX_ENV),
+        ):
             self.addCleanup(os.environ.pop, name, None)
             os.environ.pop(name, None)
         self.repo = Repo(self)
@@ -3810,7 +3977,14 @@ class TestRoutingRunsOnEveryEngine(unittest.TestCase):
 
     def run_routing(self, engine: str) -> None:
         args = cli.build_parser().parse_args(
-            ["routing", "--engine", engine, "--skip-preflight", "--model", "mockllm/model"]
+            [
+                "routing",
+                "--engine",
+                engine,
+                "--skip-preflight",
+                "--model",
+                "mockllm/model",
+            ]
         )
         cli.cmd_routing(args)
 
@@ -3846,12 +4020,11 @@ class TestRoutingRunsOnEveryEngine(unittest.TestCase):
         for engine in ("inspect", "legacy"):
             with self.subTest(engine=engine):
                 self.assertNotIn(engine, cli.ENGINES)
-                with self.assertRaises(SystemExit), contextlib.redirect_stderr(
-                    io.StringIO()
+                with (
+                    self.assertRaises(SystemExit),
+                    contextlib.redirect_stderr(io.StringIO()),
                 ):
                     cli.build_parser().parse_args(["routing", "--engine", engine])
-
-
 
 
 class TestTheTranscriptIsReadTooNotJustTheMessages(unittest.TestCase):
@@ -3896,7 +4069,9 @@ class TestTheTranscriptIsReadTooNotJustTheMessages(unittest.TestCase):
 
     def test_an_activation_only_in_the_transcript_is_seen(self) -> None:
         # The case that was being missed.
-        sample = self.Sample(events=[self.Event(self.Msg(tool_calls=[self.skill_call()]))])
+        sample = self.Sample(
+            events=[self.Event(self.Msg(tool_calls=[self.skill_call()]))]
+        )
         self.assertEqual(engine_routing._observe(sample, self.ROOM)[0], "alpha")
 
     def test_the_same_turn_as_two_objects_is_counted_once(self) -> None:
@@ -3982,7 +4157,9 @@ class TestAnEmptyAnswerIsStillAnAnswer(unittest.TestCase):
 
     def test_a_run_that_finished_saying_nothing_still_counts_as_finished(self) -> None:
         # The case this fixes. An empty answer is the agent declining to route.
-        done, final = engine_no_sandbox.run_completed([{"type": "result", "result": ""}])
+        done, final = engine_no_sandbox.run_completed(
+            [{"type": "result", "result": ""}]
+        )
         self.assertTrue(done)
         self.assertEqual(final, "")
 
@@ -4000,7 +4177,10 @@ class TestAnEmptyAnswerIsStillAnAnswer(unittest.TestCase):
 
     def test_the_last_result_event_wins(self) -> None:
         _, final = engine_no_sandbox.run_completed(
-            [{"type": "result", "result": "first"}, {"type": "result", "result": "last"}]
+            [
+                {"type": "result", "result": "first"},
+                {"type": "result", "result": "last"},
+            ]
         )
         self.assertEqual(final, "last")
 
@@ -4110,7 +4290,8 @@ class TestTheDefaultsAgreeWithEachOther(unittest.TestCase):
             self.addCleanup(os.environ.pop, name, None)
             os.environ.pop(name, None)
         patch = mock.patch("shutil.which", lambda _: "/usr/bin/claude")
-        patch.start(); self.addCleanup(patch.stop)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_nobody_asked_so_the_host_leg_settles_on_local(self) -> None:
         engine_no_sandbox.require_local()
@@ -4200,7 +4381,9 @@ class TestTheFederatedTokenSaysHowLongItLasts(unittest.TestCase):
         import json as _json
 
         captured: list[str] = []
-        with mock.patch("builtins.print", lambda *a, **k: captured.append(" ".join(map(str, a)))):
+        with mock.patch(
+            "builtins.print", lambda *a, **k: captured.append(" ".join(map(str, a)))
+        ):
             credentials.anthropic_access_token(
                 "assertion",
                 rule_id="fdrl_x",
@@ -4223,7 +4406,9 @@ class TestTheFederatedTokenSaysHowLongItLasts(unittest.TestCase):
 
         with self.assertRaises(credentials.CredentialError):
             credentials.anthropic_access_token(
-                "assertion", rule_id="r", organization_id="o",
+                "assertion",
+                rule_id="r",
+                organization_id="o",
                 service_account_id="s",
                 fetch=lambda *a, **k: _json.dumps({"expires_in": 750}).encode(),
             )
@@ -4245,15 +4430,11 @@ class TestWhichHookEntryPointsSurvive(unittest.TestCase):
         return mod
 
     def test_setup_and_teardown_are_not_blockers(self) -> None:
-        mod = self.module(
-            "def setup(w, c, x): pass\ndef teardown(w, c, x): pass\n"
-        )
+        mod = self.module("def setup(w, c, x): pass\ndef teardown(w, c, x): pass\n")
         self.assertEqual(engine_hooks.unsupported_entry_points(mod), [])
 
     def test_check_and_setup_session_are(self) -> None:
-        mod = self.module(
-            "def check(r, c, x): pass\ndef setup_session(d): return {}\n"
-        )
+        mod = self.module("def check(r, c, x): pass\ndef setup_session(d): return {}\n")
         self.assertEqual(
             sorted(engine_hooks.unsupported_entry_points(mod)),
             ["check", "setup_session"],
@@ -4279,9 +4460,7 @@ class TestWhichHookEntryPointsSurvive(unittest.TestCase):
     def test_a_setup_that_returns_nothing_is_fine(self) -> None:
         for value in (None, {}, "", 0):
             with self.subTest(value=value):
-                self.assertIsNone(
-                    engine_hooks._returned_template_vars(value, "skl")
-                )
+                self.assertIsNone(engine_hooks._returned_template_vars(value, "skl"))
 
 
 class TestHooksRunOrTheRunStops(unittest.TestCase):
@@ -4393,8 +4572,6 @@ class TestHooksRunOrTheRunStops(unittest.TestCase):
                 source = inspect.getsource(module.build_task)
                 self.assertIn("setup=hooks.setup_solver", source)
                 self.assertIn("cleanup=hooks.cleanup_fn", source)
-
-
 
 
 class TestTheBudgetFitsTheEngineItJudges(unittest.TestCase):
@@ -4691,9 +4868,11 @@ class TestEveryLegThinksAsHardAsItWasTold(unittest.TestCase):
 
         fake = types.ModuleType("inspect_swe")
         fake.claude_code = _no_effort
-        with mock.patch.dict(sys.modules, {"inspect_swe": fake}), mock.patch.object(
-            engine_verify.sandbox_spec, "provider", lambda: "podman"
-        ), mock.patch.object(engine_verify.sys, "platform", "linux"):
+        with (
+            mock.patch.dict(sys.modules, {"inspect_swe": fake}),
+            mock.patch.object(engine_verify.sandbox_spec, "provider", lambda: "podman"),
+            mock.patch.object(engine_verify.sys, "platform", "linux"),
+        ):
             with self.assertRaises(SystemExit) as caught:
                 engine_verify.require()
         # The whole hint, not just the version in it: an inline message that
@@ -4708,9 +4887,11 @@ class TestEveryLegThinksAsHardAsItWasTold(unittest.TestCase):
 
         fake = types.ModuleType("inspect_swe")
         fake.claude_code = _with_effort
-        with mock.patch.dict(sys.modules, {"inspect_swe": fake}), mock.patch.object(
-            engine_verify.sandbox_spec, "provider", lambda: "podman"
-        ), mock.patch.object(engine_verify.sys, "platform", "linux"):
+        with (
+            mock.patch.dict(sys.modules, {"inspect_swe": fake}),
+            mock.patch.object(engine_verify.sandbox_spec, "provider", lambda: "podman"),
+            mock.patch.object(engine_verify.sys, "platform", "linux"),
+        ):
             engine_verify.require()
 
     def test_the_pin_matches_what_the_guard_demands(self) -> None:
@@ -4967,9 +5148,18 @@ class TestCasesDecidedByTheBudgetAreFlagged(unittest.TestCase):
 
     def outcome(self, tool_calls=0, inspection_calls=0):
         return routing.Outcome(
-            id="a", category="c", skill="s", prompt="p", expect=None, observed=None,
-            verdict="true_negative", passed=True, stop_reason="result",
-            elapsed_s=0.0, tool_calls=tool_calls, inspection_calls=inspection_calls,
+            id="a",
+            category="c",
+            skill="s",
+            prompt="p",
+            expect=None,
+            observed=None,
+            verdict="true_negative",
+            passed=True,
+            stop_reason="result",
+            elapsed_s=0.0,
+            tool_calls=tool_calls,
+            inspection_calls=inspection_calls,
         )
 
     CAPS = {"max_tool_calls": 4, "max_inspection_calls": 8}
@@ -4985,7 +5175,9 @@ class TestCasesDecidedByTheBudgetAreFlagged(unittest.TestCase):
         self.assertFalse(routing.near_a_limit(self.outcome(tool_calls=1), self.CAPS))
 
     def test_the_inspection_budget_counts_too(self) -> None:
-        self.assertTrue(routing.near_a_limit(self.outcome(inspection_calls=8), self.CAPS))
+        self.assertTrue(
+            routing.near_a_limit(self.outcome(inspection_calls=8), self.CAPS)
+        )
 
     def test_a_cap_the_run_never_set_is_not_a_threshold(self) -> None:
         # A leg that cannot enforce a budget reports none, and nothing should
@@ -4997,7 +5189,9 @@ class TestCasesDecidedByTheBudgetAreFlagged(unittest.TestCase):
 
     def test_the_totals_carry_the_count(self) -> None:
         outs = [self.outcome(tool_calls=4), self.outcome(tool_calls=0)]
-        totals = routing.summarize(outs, ["s"], {"skills": ["s"], **self.CAPS})["totals"]
+        totals = routing.summarize(outs, ["s"], {"skills": ["s"], **self.CAPS})[
+            "totals"
+        ]
         self.assertEqual(totals["near_limit"], 1)
 
     def test_the_report_warns_before_the_reader_sees_the_score(self) -> None:
@@ -5052,12 +5246,23 @@ class TestProviderFailuresAreMarked(unittest.TestCase):
         # Beside the score, because it decides whether the score can be read.
         outcomes = [
             routing.Outcome(
-                id=str(i), category="c", skill="s", prompt="p", expect=None,
-                observed=None, verdict="error", passed=False, stop_reason="result",
-                elapsed_s=0.0, tool_calls=0, error=err,
+                id=str(i),
+                category="c",
+                skill="s",
+                prompt="p",
+                expect=None,
+                observed=None,
+                verdict="error",
+                passed=False,
+                stop_reason="result",
+                elapsed_s=0.0,
+                tool_calls=0,
+                error=err,
                 degraded=routing.is_provider_error(err),
             )
-            for i, err in enumerate(["API Error: 504 upstream", "the skill did nothing"])
+            for i, err in enumerate(
+                ["API Error: 504 upstream", "the skill did nothing"]
+            )
         ]
         totals = routing.summarize(outcomes, ["s"], {"skills": ["s"]})["totals"]
         self.assertEqual(totals["errors"], 2)
@@ -5068,8 +5273,13 @@ class TestProviderFailuresAreMarked(unittest.TestCase):
         # as a failing skill.
         outcomes = [
             behavior.BehaviorOutcome(
-                id="a", skill="s", prompt="p", passed=False, elapsed_s=0.0,
-                error="API Error: 504", degraded=True,
+                id="a",
+                skill="s",
+                prompt="p",
+                passed=False,
+                elapsed_s=0.0,
+                error="API Error: 504",
+                degraded=True,
             )
         ]
         totals = behavior.summarize(outcomes, {"model": "m", "effort": "e"})["totals"]
@@ -5079,9 +5289,19 @@ class TestProviderFailuresAreMarked(unittest.TestCase):
         # Underneath the table is too late: a reader has already formed a view.
         outcomes = [
             routing.Outcome(
-                id="a", category="c", skill="s", prompt="p", expect=None,
-                observed=None, verdict="error", passed=False, stop_reason="result",
-                elapsed_s=0.0, tool_calls=0, error="API Error: 504", degraded=True,
+                id="a",
+                category="c",
+                skill="s",
+                prompt="p",
+                expect=None,
+                observed=None,
+                verdict="error",
+                passed=False,
+                stop_reason="result",
+                elapsed_s=0.0,
+                tool_calls=0,
+                error="API Error: 504",
+                degraded=True,
             )
         ]
         summary = routing.summarize(
@@ -5115,8 +5335,12 @@ class TestRoutingStopsAtTheDecision(unittest.TestCase):
 
     def decide(self, function, arguments, tally=None, tools=None, inspections=None):
         return engine_routing.routing_decision(
-            function, arguments, self.ROOM,
-            tally or engine_routing._Tally(), tools, inspections,
+            function,
+            arguments,
+            self.ROOM,
+            tally or engine_routing._Tally(),
+            tools,
+            inspections,
         )
 
     def test_activating_a_skill_stops_the_case(self) -> None:
@@ -5142,12 +5366,16 @@ class TestRoutingStopsAtTheDecision(unittest.TestCase):
     def test_ordinary_work_is_allowed_through(self) -> None:
         self.assertEqual(self.decide("Bash", {"command": "ls"})[0], "approve")
 
-    def test_a_skills_survey_spends_the_inspection_budget_not_the_work_one(self) -> None:
+    def test_a_skills_survey_spends_the_inspection_budget_not_the_work_one(
+        self,
+    ) -> None:
         # Legacy's rule, and it matters: counting a survey against the work
         # budget too ends a run mid-deliberation and scores it as a missed
         # trigger. Observed doing exactly that on a real sandboxed run.
         tally = engine_routing._Tally()
-        self.decide("Read", {"file_path": "/w/.claude/skills/alpha/SKILL.md"}, tally, 4, 8)
+        self.decide(
+            "Read", {"file_path": "/w/.claude/skills/alpha/SKILL.md"}, tally, 4, 8
+        )
         self.assertEqual((tally.tools, tally.inspections), (0, 1))
 
     def test_unrelated_work_spends_the_work_budget(self) -> None:
@@ -5248,7 +5476,9 @@ class TestRoutingCaseTimeoutBinds(unittest.TestCase):
     def test_the_cli_hands_the_flag_to_the_leg(self) -> None:
         # Asserted on the source: the failure mode is the argument silently
         # not being passed, which no unit of the leg can notice.
-        self.assertIn("case_timeout=args.case_timeout", inspect.getsource(cli.cmd_routing))
+        self.assertIn(
+            "case_timeout=args.case_timeout", inspect.getsource(cli.cmd_routing)
+        )
 
 
 class TestRoutingRoomIsTheRoomThatWasAskedFor(unittest.TestCase):
@@ -5277,7 +5507,9 @@ class TestRoutingRoomIsTheRoomThatWasAskedFor(unittest.TestCase):
 
     def test_the_host_leg_runs_when_it_can_isolate(self) -> None:
         os.environ["ANTHROPIC_API_KEY"] = "sk-test"
-        self.assertIsNone(engine_routing.require_isolated_room("claude-code-no-sandbox"))
+        self.assertIsNone(
+            engine_routing.require_isolated_room("claude-code-no-sandbox")
+        )
 
     def test_the_sandboxed_leg_needs_no_credential_to_have_a_clean_room(self) -> None:
         # The guest has no `~/.claude` to keep out, which is the whole reason
@@ -5289,7 +5521,8 @@ class TestRoutingRoomIsTheRoomThatWasAskedFor(unittest.TestCase):
         # Without this parameter the leg reads the runner's own config dir and
         # nothing downstream can tell.
         self.assertIn(
-            "config_dir", inspect.signature(engine_no_sandbox.claude_code_no_sandbox).parameters
+            "config_dir",
+            inspect.signature(engine_no_sandbox.claude_code_no_sandbox).parameters,
         )
 
 
@@ -5343,7 +5576,9 @@ class TestRoutingReportsWhereItRan(unittest.TestCase):
 
     def test_a_legs_own_meta_cannot_overwrite_what_contained_it(self) -> None:
         meta = self.meta(
-            "claude-code-no-sandbox", sandbox="host", sandbox_isolated=False,
+            "claude-code-no-sandbox",
+            sandbox="host",
+            sandbox_isolated=False,
         )
         self.assertEqual(meta["sandbox"], "host")
 
@@ -5377,7 +5612,8 @@ class TestClaudeCliPreflightChecksBothCredentials(unittest.TestCase):
         patches = [
             mock.patch.object(cli.engine, "require", lambda *a, **k: None),
             mock.patch.object(
-                cli, "check_api_reachable",
+                cli,
+                "check_api_reachable",
                 lambda *a, **k: (self.probed.append("cli"), (cli_ok, "ok"))[1],
             ),
         ]
@@ -5392,7 +5628,9 @@ class TestClaudeCliPreflightChecksBothCredentials(unittest.TestCase):
         return self.probed
 
     def test_it_probes_the_cli_as_well_as_the_provider(self) -> None:
-        self.assertEqual(sorted(self.run_preflight("claude-code-no-sandbox")), ["cli", "provider"])
+        self.assertEqual(
+            sorted(self.run_preflight("claude-code-no-sandbox")), ["cli", "provider"]
+        )
 
     def test_a_sandboxed_engine_probes_only_the_provider(self) -> None:
         # `claude-code` reaches the CLI inside the container through inspect's
@@ -5664,7 +5902,14 @@ class TestTheDefaultEngineReportsTheCapsItEnforces(unittest.TestCase):
 
     def _meta_for(self, engine: str, extra_argv: list[str] | None = None) -> dict:
         args = cli.build_parser().parse_args(
-            ["routing", "--engine", engine, "--skip-preflight", "--model", "mockllm/model"]
+            [
+                "routing",
+                "--engine",
+                engine,
+                "--skip-preflight",
+                "--model",
+                "mockllm/model",
+            ]
             + (extra_argv or [])
         )
         cli.cmd_routing(args)
@@ -5684,9 +5929,17 @@ class TestTheDefaultEngineReportsTheCapsItEnforces(unittest.TestCase):
         # scored zero however close it ran.
         meta = self._meta_for("claude-code-no-sandbox", ["--max-tool-calls", "4"])
         outcome = routing.Outcome(
-            id="c", category="k", skill="alpha", prompt="p", expect="alpha",
-            observed="alpha", verdict="correct_trigger", passed=True,
-            stop_reason="skill_activated", elapsed_s=1.0, tool_calls=4,
+            id="c",
+            category="k",
+            skill="alpha",
+            prompt="p",
+            expect="alpha",
+            observed="alpha",
+            verdict="correct_trigger",
+            passed=True,
+            stop_reason="skill_activated",
+            elapsed_s=1.0,
+            tool_calls=4,
         )
         self.assertTrue(routing.near_a_limit(outcome, meta))
 
@@ -5730,8 +5983,9 @@ class TestTheSandboxedLegsBudgetIsNotSilentlyDropped(unittest.TestCase):
     # same one. The suite runs without a key; using a real model here made
     # these pass alone and fail in the suite, on the key rather than the cap.
     MODEL = "mockllm/model"
-    PRICED = {MODEL: {"input": 5.0, "output": 25.0,
-                      "cache_read": 0.5, "cache_write": 6.25}}
+    PRICED = {
+        MODEL: {"input": 5.0, "output": 25.0, "cache_read": 0.5, "cache_write": 6.25}
+    }
 
     def setUp(self) -> None:
         patch = mock.patch.dict(os.environ, {}, clear=False)
@@ -5753,12 +6007,16 @@ class TestTheSandboxedLegsBudgetIsNotSilentlyDropped(unittest.TestCase):
         def _noop():
             async def solve(state, generate):
                 return state
+
             return solve
 
-        task = Task(name="budget-probe", dataset=[Sample(id="c1", input="hi")],
-                    solver=_noop(), cost_limit=cost_limit)
-        return inspect_eval(task, model=self.MODEL,
-                            display="none", log_dir=self.logs)
+        task = Task(
+            name="budget-probe",
+            dataset=[Sample(id="c1", input="hi")],
+            solver=_noop(),
+            cost_limit=cost_limit,
+        )
+        return inspect_eval(task, model=self.MODEL, display="none", log_dir=self.logs)
 
     def test_an_unpriced_cost_limit_refuses_the_whole_run(self) -> None:
         # The fact the fix rests on. If this ever stops being true, the
@@ -5801,11 +6059,15 @@ class TestTheSandboxedLegsBudgetIsNotSilentlyDropped(unittest.TestCase):
         os.environ[engine_pricing.PRICING_ENV] = json.dumps(self.PRICED)
         engine_pricing.apply()
         self.assertIsNone(
-            engine_routing.sandbox_cost_limit("claude-code-no-sandbox", self.MODEL, 0.75)
+            engine_routing.sandbox_cost_limit(
+                "claude-code-no-sandbox", self.MODEL, 0.75
+            )
         )
 
     def test_a_disabled_budget_sets_no_limit(self) -> None:
-        self.assertIsNone(engine_routing.sandbox_cost_limit("claude-code", self.MODEL, 0))
+        self.assertIsNone(
+            engine_routing.sandbox_cost_limit("claude-code", self.MODEL, 0)
+        )
 
     def _built_cost_limit(self, engine):
         # The task `build_task` returns, not `sandbox_cost_limit` on its own:
@@ -5818,13 +6080,19 @@ class TestTheSandboxedLegsBudgetIsNotSilentlyDropped(unittest.TestCase):
         def _noop():
             async def solve(state, generate):
                 return state
+
             return solve
 
-        case = datasets.Case(id="c1", skill="alpha", prompt="p",
-                             skill_should_trigger=True)
+        case = datasets.Case(
+            id="c1", skill="alpha", prompt="p", skill_should_trigger=True
+        )
         with mock.patch.object(engine_routing, "_solver", lambda *a, **k: _noop()):
             task = engine_routing.build_task(
-                [case], {"alpha": Path("alpha")}, self.MODEL, "high", engine,
+                [case],
+                {"alpha": Path("alpha")},
+                self.MODEL,
+                "high",
+                engine,
                 max_budget_usd=0.75,
             )
         return task.cost_limit
@@ -5845,9 +6113,10 @@ class TestTheSandboxedLegsBudgetIsNotSilentlyDropped(unittest.TestCase):
                 if priced:
                     os.environ[engine_pricing.PRICING_ENV] = json.dumps(self.PRICED)
                     engine_pricing.apply()
-                passed = engine_routing.sandbox_cost_limit(
-                    "claude-code", self.MODEL, 0.75
-                ) is not None
+                passed = (
+                    engine_routing.sandbox_cost_limit("claude-code", self.MODEL, 0.75)
+                    is not None
+                )
                 self.assertEqual(passed, engine_models.cost_limit_binds(self.MODEL))
 
 
@@ -5871,11 +6140,20 @@ class TestKeepLogsKeepsLogs(unittest.TestCase):
 
     def _log_dir_for(self, log_dir: str | None) -> str:
         case = datasets.Case(
-            id="c1", skill="alpha", prompt="p", skill_should_trigger=True,
+            id="c1",
+            skill="alpha",
+            prompt="p",
+            skill_should_trigger=True,
         )
         engine_routing._evaluate(
-            self.fake_eval, [case], {"alpha": Path("alpha")}, "mockllm/model",
-            "high", "claude-code-no-sandbox", "mockllm/model", None,
+            self.fake_eval,
+            [case],
+            {"alpha": Path("alpha")},
+            "mockllm/model",
+            "high",
+            "claude-code-no-sandbox",
+            "mockllm/model",
+            None,
             log_dir=log_dir,
         )
         return self.seen["log_dir"]
@@ -5884,9 +6162,7 @@ class TestKeepLogsKeepsLogs(unittest.TestCase):
         self.assertEqual(self._log_dir_for("routing-logs"), "routing-logs")
 
     def test_without_the_flag_the_default_is_unchanged(self) -> None:
-        self.assertEqual(
-            self._log_dir_for(None), str(Path(".skillgauge") / "logs")
-        )
+        self.assertEqual(self._log_dir_for(None), str(Path(".skillgauge") / "logs"))
 
     def test_the_cli_hands_the_flag_down(self) -> None:
         self.assertIn("log_dir=args.keep_logs", inspect.getsource(cli.cmd_routing))
@@ -5895,21 +6171,41 @@ class TestKeepLogsKeepsLogs(unittest.TestCase):
         # Behavioural. Reverting `max_samples=jobs` to `None` used to leave the
         # whole suite green, because nothing asserted the value arriving.
         case = datasets.Case(
-            id="c1", skill="alpha", prompt="p", skill_should_trigger=True,
+            id="c1",
+            skill="alpha",
+            prompt="p",
+            skill_should_trigger=True,
         )
         engine_routing._evaluate(
-            self.fake_eval, [case], {"alpha": Path("alpha")}, "mockllm/model",
-            "high", "claude-code-no-sandbox", "mockllm/model", None, jobs=7,
+            self.fake_eval,
+            [case],
+            {"alpha": Path("alpha")},
+            "mockllm/model",
+            "high",
+            "claude-code-no-sandbox",
+            "mockllm/model",
+            None,
+            jobs=7,
         )
         self.assertEqual(self.seen.get("max_samples"), 7)
 
     def test_no_jobs_means_inspect_decides(self) -> None:
         case = datasets.Case(
-            id="c1", skill="alpha", prompt="p", skill_should_trigger=True,
+            id="c1",
+            skill="alpha",
+            prompt="p",
+            skill_should_trigger=True,
         )
         engine_routing._evaluate(
-            self.fake_eval, [case], {"alpha": Path("alpha")}, "mockllm/model",
-            "high", "claude-code-no-sandbox", "mockllm/model", None, jobs=0,
+            self.fake_eval,
+            [case],
+            {"alpha": Path("alpha")},
+            "mockllm/model",
+            "high",
+            "claude-code-no-sandbox",
+            "mockllm/model",
+            None,
+            jobs=0,
         )
         self.assertIsNone(self.seen.get("max_samples"))
 
@@ -5951,8 +6247,10 @@ class TestAJudgeThatNeverAnsweredIsNotASkillThatEarnedIt(
             async def generate(self, _messages):
                 return types.SimpleNamespace(completion="I could not decide.")
 
-        with mock.patch.object(engine_judge, "tools_list_paths", _none), \
-             mock.patch("inspect_ai.model.get_model", lambda *a, **k: _Model()):
+        with (
+            mock.patch.object(engine_judge, "tools_list_paths", _none),
+            mock.patch("inspect_ai.model.get_model", lambda *a, **k: _Model()),
+        ):
             with self.assertRaises(engine_judge.Ungradable):
                 await engine_judge.grade(
                     "it called a cloud API", _JudgeState(), must_happen=False
@@ -5979,29 +6277,36 @@ class TestAnUngradedCheckIsAnErrorNotAFailure(unittest.TestCase):
     @staticmethod
     def _case(case_id: str):
         return datasets.Case(
-            id=case_id, skill="alpha", prompt="p", skill_should_trigger=True,
+            id=case_id,
+            skill="alpha",
+            prompt="p",
+            skill_should_trigger=True,
         )
 
     @staticmethod
     def _log(checks):
         sample = types.SimpleNamespace(
             id="c1",
-            scores={"s": types.SimpleNamespace(
-                metadata={engine_scorers.CHECKS: checks}
-            )},
+            scores={
+                "s": types.SimpleNamespace(metadata={engine_scorers.CHECKS: checks})
+            },
             error=None,
             total_time=1.0,
         )
-        return types.SimpleNamespace(
-            status="success", error=None, samples=[sample]
-        )
+        return types.SimpleNamespace(status="success", error=None, samples=[sample])
 
     def test_a_check_nobody_graded_errors_the_attempt(self) -> None:
-        log = self._log([
-            {"kind": "expected_behavior", "expectation": "e", "passed": False,
-             "detail": "could not list the sandbox -- no container",
-             "graded": False},
-        ])
+        log = self._log(
+            [
+                {
+                    "kind": "expected_behavior",
+                    "expectation": "e",
+                    "passed": False,
+                    "detail": "could not list the sandbox -- no container",
+                    "graded": False,
+                },
+            ]
+        )
         outcome = engine_behavioral._outcomes(log, "alpha", [self._case("c1")])[0]
         self.assertIn("could not be graded", outcome.error or "")
         self.assertFalse(outcome.passed)
@@ -6010,10 +6315,17 @@ class TestAnUngradedCheckIsAnErrorNotAFailure(unittest.TestCase):
         # The other direction, and the one a careless fix breaks: a case that
         # genuinely failed its expectation must stay a failure, not become an
         # error that `staleness` then declines to count at all.
-        log = self._log([
-            {"kind": "expected_behavior", "expectation": "e", "passed": False,
-             "detail": "judge: it did not", "graded": True},
-        ])
+        log = self._log(
+            [
+                {
+                    "kind": "expected_behavior",
+                    "expectation": "e",
+                    "passed": False,
+                    "detail": "judge: it did not",
+                    "graded": True,
+                },
+            ]
+        )
         outcome = engine_behavioral._outcomes(log, "alpha", [self._case("c1")])[0]
         self.assertIsNone(outcome.error)
         self.assertFalse(outcome.passed)
@@ -6022,8 +6334,9 @@ class TestAnUngradedCheckIsAnErrorNotAFailure(unittest.TestCase):
         # Logs written before `graded` existed have no such key, and must not
         # all become ungraded the moment this lands.
         self.assertTrue(engine_scorers.graded({"passed": True, "kind": "k"}))
-        log = self._log([{"kind": "k", "expectation": "e", "passed": True,
-                          "detail": ""}])
+        log = self._log(
+            [{"kind": "k", "expectation": "e", "passed": True, "detail": ""}]
+        )
         outcome = engine_behavioral._outcomes(log, "alpha", [self._case("c1")])[0]
         self.assertIsNone(outcome.error)
         self.assertTrue(outcome.passed)
@@ -6053,31 +6366,44 @@ class TestABrokenJudgeOnTheBaselineIsNotEvidenceAboutTheSkill(unittest.TestCase)
     def _side(check: dict) -> list:
         sample = types.SimpleNamespace(
             id="c1",
-            scores={"s": types.SimpleNamespace(
-                metadata={engine_scorers.CHECKS: [check]}
-            )},
+            scores={
+                "s": types.SimpleNamespace(metadata={engine_scorers.CHECKS: [check]})
+            },
             error=None,
             total_time=1.0,
         )
         log = types.SimpleNamespace(status="success", error=None, samples=[sample])
         case = datasets.Case(
-            id="c1", skill="alpha", prompt="p", skill_should_trigger=True,
+            id="c1",
+            skill="alpha",
+            prompt="p",
+            skill_should_trigger=True,
         )
         return engine_behavioral._outcomes(log, "alpha", [case])
 
     def test_a_baseline_nobody_could_grade_comes_out_ungraded(self) -> None:
         with_skill = self._side(
-            {"kind": "expected_behavior", "expectation": "e", "passed": True,
-             "detail": "judge: it did", "graded": True}
+            {
+                "kind": "expected_behavior",
+                "expectation": "e",
+                "passed": True,
+                "detail": "judge: it did",
+                "graded": True,
+            }
         )
         without = self._side(
-            {"kind": "expected_behavior", "expectation": "e", "passed": False,
-             "detail": "could not list the sandbox -- no container",
-             "graded": False}
+            {
+                "kind": "expected_behavior",
+                "expectation": "e",
+                "passed": False,
+                "detail": "could not list the sandbox -- no container",
+                "graded": False,
+            }
         )
         comparison = staleness.pair(with_skill, without)[0]
         self.assertEqual(
-            comparison.verdict, "ungraded",
+            comparison.verdict,
+            "ungraded",
             "a baseline whose judge never answered is not a baseline that failed",
         )
 
@@ -6089,12 +6415,22 @@ class TestABrokenJudgeOnTheBaselineIsNotEvidenceAboutTheSkill(unittest.TestCase)
         # than as a verdict name: which name a case like this carries is what
         # the taxonomy collapse is about, and this test is about the judge.
         with_skill = self._side(
-            {"kind": "expected_behavior", "expectation": "e", "passed": True,
-             "detail": "judge: it did", "graded": True}
+            {
+                "kind": "expected_behavior",
+                "expectation": "e",
+                "passed": True,
+                "detail": "judge: it did",
+                "graded": True,
+            }
         )
         without = self._side(
-            {"kind": "expected_behavior", "expectation": "e", "passed": False,
-             "detail": "judge: it did not", "graded": True}
+            {
+                "kind": "expected_behavior",
+                "expectation": "e",
+                "passed": False,
+                "detail": "judge: it did not",
+                "graded": True,
+            }
         )
         comparison = staleness.pair(with_skill, without)[0]
         self.assertNotEqual(comparison.verdict, "ungraded")
@@ -6114,7 +6450,10 @@ class TestOneBadSampleDoesNotFailTheWholeBatch(unittest.TestCase):
     @staticmethod
     def _case(case_id: str):
         return datasets.Case(
-            id=case_id, skill="alpha", prompt="p", skill_should_trigger=True,
+            id=case_id,
+            skill="alpha",
+            prompt="p",
+            skill_should_trigger=True,
         )
 
     def _log(self, status: str):
@@ -6122,13 +6461,23 @@ class TestOneBadSampleDoesNotFailTheWholeBatch(unittest.TestCase):
         log.status = status
         log.error = None
         good = types.SimpleNamespace(
-            id="good", scores={"s": types.SimpleNamespace(
-                metadata={engine_scorers.CHECKS: [{"passed": True, "kind": "k",
-                                                   "detail": "d"}]}
-            )}, error=None, total_time=1.0,
+            id="good",
+            scores={
+                "s": types.SimpleNamespace(
+                    metadata={
+                        engine_scorers.CHECKS: [
+                            {"passed": True, "kind": "k", "detail": "d"}
+                        ]
+                    }
+                )
+            },
+            error=None,
+            total_time=1.0,
         )
         bad = types.SimpleNamespace(
-            id="bad", scores={}, error=types.SimpleNamespace(message="boom"),
+            id="bad",
+            scores={},
+            error=types.SimpleNamespace(message="boom"),
             total_time=0.0,
         )
         log.samples = [good, bad]
@@ -6200,9 +6549,7 @@ class TestTheHookContractSurvivedTheMigration(unittest.TestCase):
 
     def test_the_same_case_gets_the_same_directory(self) -> None:
         # `setup` and `teardown` must agree about where the hook worked.
-        self.assertEqual(
-            engine_hooks.case_workspace(), engine_hooks.case_workspace()
-        )
+        self.assertEqual(engine_hooks.case_workspace(), engine_hooks.case_workspace())
 
     def test_the_directory_supports_what_the_docs_do_with_it(self) -> None:
         # The documented example is `sources.resolve(skill, workspace)`, which
@@ -6217,7 +6564,9 @@ class TestTheHookContractSurvivedTheMigration(unittest.TestCase):
 
     def test_the_case_argument_is_the_case_object(self) -> None:
         case = datasets.Case(
-            id="c1", skill="alpha", prompt="the prompt",
+            id="c1",
+            skill="alpha",
+            prompt="the prompt",
             skill_should_trigger=True,
         )
         state = types.SimpleNamespace(sample_id="c1", metadata={})
@@ -6300,7 +6649,9 @@ class TestTheRoomCheckIsBackAndSaysWhenItDidNotRun(unittest.TestCase):
         )
         self.assertEqual(summary["skills_missing_from_session"], [])
         self.assertEqual(summary["room_checked_cases"], 0)
-        self.assertIn("the room was not verified", routing.render_markdown(summary).lower())
+        self.assertIn(
+            "the room was not verified", routing.render_markdown(summary).lower()
+        )
 
     def test_a_leg_that_did_look_is_not_told_the_room_was_unverified(self) -> None:
         summary = routing.summarize(
@@ -6337,8 +6688,12 @@ class TestTheRoomCheckIsBackAndSaysWhenItDidNotRun(unittest.TestCase):
         # original bug surviving its own regression test.
         state = types.SimpleNamespace(store=_FakeStore())
         events = [
-            {"type": "system", "subtype": "init",
-             "skills": ["alpha", "a-stray-runner-skill"], "tools": ["Skill"]},
+            {
+                "type": "system",
+                "subtype": "init",
+                "skills": ["alpha", "a-stray-runner-skill"],
+                "tools": ["Skill"],
+            },
             {"type": "assistant", "message": {"content": []}},
         ]
         for event in events:
@@ -6350,15 +6705,23 @@ class TestTheRoomCheckIsBackAndSaysWhenItDidNotRun(unittest.TestCase):
     @staticmethod
     def _an_outcome(**kwargs):
         defaults = dict(
-            id="c", category="k", skill="alpha", prompt="p", expect="alpha",
-            observed="alpha", verdict="correct_trigger", passed=True,
-            stop_reason="skill_activated", elapsed_s=1.0, tool_calls=1,
+            id="c",
+            category="k",
+            skill="alpha",
+            prompt="p",
+            expect="alpha",
+            observed="alpha",
+            verdict="correct_trigger",
+            passed=True,
+            stop_reason="skill_activated",
+            elapsed_s=1.0,
+            tool_calls=1,
         )
         defaults.update(kwargs)
         return routing.Outcome(**defaults)
 
 
-_STUB_CLAUDE = r'''
+_STUB_CLAUDE = r"""
 import json, os, sys
 
 if "--help" in sys.argv:
@@ -6391,7 +6754,7 @@ for event in [
      "total_cost_usd": 0.01},
 ]:
     print(json.dumps(event), flush=True)
-'''
+"""
 
 
 def _stub_claude_on_path(test: unittest.TestCase) -> None:
@@ -6441,9 +6804,11 @@ class TestTheDefaultEngineRunsACase(unittest.TestCase):
         _stub_claude_on_path(self)
         env = mock.patch.dict(
             os.environ,
-            {engine_sandbox.SANDBOX_ENV: "local",
-             # Lets the leg isolate its config dir; the stub never reads it.
-             "ANTHROPIC_API_KEY": "sk-test-not-a-key"},
+            {
+                engine_sandbox.SANDBOX_ENV: "local",
+                # Lets the leg isolate its config dir; the stub never reads it.
+                "ANTHROPIC_API_KEY": "sk-test-not-a-key",
+            },
         )
         env.start()
         self.addCleanup(env.stop)
@@ -6461,13 +6826,19 @@ class TestTheDefaultEngineRunsACase(unittest.TestCase):
 
     def _run(self):
         case = datasets.Case(
-            id="c1", skill="alpha", prompt="do the alpha thing",
+            id="c1",
+            skill="alpha",
+            prompt="do the alpha thing",
             skill_should_trigger=True,
         )
         with contextlib.redirect_stdout(io.StringIO()):
             return engine_routing.run(
-                [case], self.room, "mockllm/model", "high",
-                engine_routing.NO_SANDBOX, log_dir=str(self.root / "logs"),
+                [case],
+                self.room,
+                "mockllm/model",
+                "high",
+                engine_routing.NO_SANDBOX,
+                log_dir=str(self.root / "logs"),
             )
 
     def test_a_case_is_graded_rather_than_errored(self) -> None:
@@ -6498,7 +6869,6 @@ class TestTheDefaultEngineRunsACase(unittest.TestCase):
         self.assertIn("exceeded --timeout", outcome.error)
 
 
-
 class TestAStoppedRunKeepsWhatItFinished(unittest.TestCase):
     """Every `eval()` call site reads back the log of a run the deadline stopped.
 
@@ -6523,10 +6893,17 @@ class TestAStoppedRunKeepsWhatItFinished(unittest.TestCase):
         repo = Repo(self)
         repo.skill("alpha", dataset=tier0_dataset("alpha"))
         repo.activate()
-        self.case = datasets.Case(id="c1", skill="alpha", prompt="p",
-                                  skill_should_trigger=True, files_exist=["x"])
-        for patch in (mock.patch.object(engine_sandbox, "require_provider"),
-                      contextlib.redirect_stdout(io.StringIO())):
+        self.case = datasets.Case(
+            id="c1",
+            skill="alpha",
+            prompt="p",
+            skill_should_trigger=True,
+            files_exist=["x"],
+        )
+        for patch in (
+            mock.patch.object(engine_sandbox, "require_provider"),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
             patch.__enter__()
             self.addCleanup(patch.__exit__, None, None, None)
 
@@ -6540,13 +6917,19 @@ class TestAStoppedRunKeepsWhatItFinished(unittest.TestCase):
         def _noop():
             async def solve(state, generate):
                 return state
+
             return solve
 
         def fake_eval(task, *, log_dir, metadata=None, **_):
             real_eval(
-                Task(name=task.name, solver=_noop(),
-                     dataset=[Sample(id=i, input="x") for i in case_ids]),
-                model="mockllm/model", log_dir=log_dir, display="none",
+                Task(
+                    name=task.name,
+                    solver=_noop(),
+                    dataset=[Sample(id=i, input="x") for i in case_ids],
+                ),
+                model="mockllm/model",
+                log_dir=log_dir,
+                display="none",
                 metadata=metadata,
             )
             deadline.active().interrupted = True
@@ -6564,46 +6947,78 @@ class TestAStoppedRunKeepsWhatItFinished(unittest.TestCase):
     def test_routing_reads_it_back(self) -> None:
         with mock.patch.object(engine_routing, "build_task", self._a_task("routing")):
             logs = engine_routing._evaluate(
-                self._eval_that_keeps_its_log_to_itself(["c1"]), [self.case],
-                {"alpha": Path("alpha")}, "mockllm/model", "high",
-                engine_routing.NO_SANDBOX, "mockllm/model", None,
+                self._eval_that_keeps_its_log_to_itself(["c1"]),
+                [self.case],
+                {"alpha": Path("alpha")},
+                "mockllm/model",
+                "high",
+                engine_routing.NO_SANDBOX,
+                "mockllm/model",
+                None,
                 log_dir=self.logs,
             )
         self.assertEqual([s.id for log in logs for s in log.samples], ["c1"])
 
     def test_behavioral_reads_it_back(self) -> None:
-        with mock.patch.object(engine_behavioral, "build_task",
-                               self._a_task("behavioral-alpha")), \
-                mock.patch("inspect_ai.eval",
-                           self._eval_that_keeps_its_log_to_itself(["c1"])):
+        with (
+            mock.patch.object(
+                engine_behavioral, "build_task", self._a_task("behavioral-alpha")
+            ),
+            mock.patch(
+                "inspect_ai.eval", self._eval_that_keeps_its_log_to_itself(["c1"])
+            ),
+        ):
             [outcome] = engine_behavioral.run(
-                ["alpha"], [self.case], "mockllm/model", "high",
-                solver_factory=None, log_dir=self.logs,
+                ["alpha"],
+                [self.case],
+                "mockllm/model",
+                "high",
+                solver_factory=None,
+                log_dir=self.logs,
             )
-        self.assertNotIn("exceeded --timeout", outcome.error or "",
-                         "graded from nothing rather than from the log")
+        self.assertNotIn(
+            "exceeded --timeout",
+            outcome.error or "",
+            "graded from nothing rather than from the log",
+        )
 
     def test_the_sandboxed_leg_reads_it_back(self) -> None:
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         stack.enter_context(mock.patch.object(engine_verify, "require"))
-        stack.enter_context(mock.patch.object(
-            engine_verify, "build_task", self._a_task("claude-code-alpha")))
-        stack.enter_context(mock.patch(
-            "inspect_ai.eval", self._eval_that_keeps_its_log_to_itself(["c1"])))
+        stack.enter_context(
+            mock.patch.object(
+                engine_verify, "build_task", self._a_task("claude-code-alpha")
+            )
+        )
+        stack.enter_context(
+            mock.patch(
+                "inspect_ai.eval", self._eval_that_keeps_its_log_to_itself(["c1"])
+            )
+        )
         # Its log directory is fixed, so the run happens somewhere disposable.
         stack.enter_context(_chdir(self.logs))
         [outcome] = engine_verify.run(["alpha"], [self.case], "mockllm/model", "high")
-        self.assertNotIn("exceeded --timeout", outcome.error or "",
-                         "graded from nothing rather than from the log")
+        self.assertNotIn(
+            "exceeded --timeout",
+            outcome.error or "",
+            "graded from nothing rather than from the log",
+        )
 
     def test_the_sandboxed_leg_starts_no_new_skill_after_a_stop(self) -> None:
         # The twin of behavioral's guard, which has its own test above.
         self.bound.interrupted = True
-        with mock.patch.object(engine_verify, "require"), \
-                mock.patch.object(engine_behavioral, "run_eval",
-                                  mock.Mock(side_effect=AssertionError("started"))):
-            [outcome] = engine_verify.run(["alpha"], [self.case], "mockllm/model", "high")
+        with (
+            mock.patch.object(engine_verify, "require"),
+            mock.patch.object(
+                engine_behavioral,
+                "run_eval",
+                mock.Mock(side_effect=AssertionError("started")),
+            ),
+        ):
+            [outcome] = engine_verify.run(
+                ["alpha"], [self.case], "mockllm/model", "high"
+            )
         self.assertIn("exceeded --timeout", outcome.error)
 
     def _stopped_beside(self, other_run):
@@ -6615,7 +7030,8 @@ class TestAStoppedRunKeepsWhatItFinished(unittest.TestCase):
             return ours(task, log_dir=log_dir, **kwargs)
 
         logs = engine_behavioral.run_eval(
-            eval_beside_another, types.SimpleNamespace(name="behavioral-alpha"),
+            eval_beside_another,
+            types.SimpleNamespace(name="behavioral-alpha"),
             log_dir=self.logs,
         )
         return sorted(s.id for log in logs for s in log.samples)
@@ -6625,9 +7041,14 @@ class TestAStoppedRunKeepsWhatItFinished(unittest.TestCase):
         # routing's task is always `routing`, so a name match is not enough:
         # a parity run of both engines writes two `routing` logs side by side.
         theirs = self._eval_that_keeps_its_log_to_itself(["somebody-else"])
-        self.assertEqual(self._stopped_beside(lambda log_dir: theirs(
-            types.SimpleNamespace(name="behavioral-alpha"), log_dir=log_dir
-        )), ["c1"])
+        self.assertEqual(
+            self._stopped_beside(
+                lambda log_dir: theirs(
+                    types.SimpleNamespace(name="behavioral-alpha"), log_dir=log_dir
+                )
+            ),
+            ["c1"],
+        )
 
     def test_an_earlier_run_of_the_same_task_is_not_taken_for_this_one(self) -> None:
         # The normal state of `.skillgauge/logs`: every past run of this skill.
@@ -6641,6 +7062,7 @@ class TestAStoppedRunKeepsWhatItFinished(unittest.TestCase):
         # anyio can surface it as `CancelledError`.
         for raised in (KeyboardInterrupt, asyncio.CancelledError):
             with self.subTest(raised=raised.__name__):
+
                 def interrupted(task, **_):
                     deadline.active().interrupted = True
                     raise raised()
@@ -6649,7 +7071,8 @@ class TestAStoppedRunKeepsWhatItFinished(unittest.TestCase):
                 # would abort the test runner rather than fail this test.
                 try:
                     logs = engine_behavioral.run_eval(
-                        interrupted, types.SimpleNamespace(name="t"),
+                        interrupted,
+                        types.SimpleNamespace(name="t"),
                         log_dir=self.logs,
                     )
                 except BaseException as exc:
@@ -6667,22 +7090,34 @@ class TestAStoppedRunKeepsWhatItFinished(unittest.TestCase):
             )
 
     def test_the_sandboxed_leg_reports_a_stop_that_left_no_log(self) -> None:
-        with mock.patch.object(engine_verify, "require"), \
-                mock.patch.object(engine_verify, "build_task",
-                                  self._a_task("claude-code-alpha")), \
-                mock.patch("inspect_ai.eval", self._stopped_with_nothing_written), \
-                _chdir(self.logs):
-            [outcome] = engine_verify.run(["alpha"], [self.case], "mockllm/model", "high")
+        with (
+            mock.patch.object(engine_verify, "require"),
+            mock.patch.object(
+                engine_verify, "build_task", self._a_task("claude-code-alpha")
+            ),
+            mock.patch("inspect_ai.eval", self._stopped_with_nothing_written),
+            _chdir(self.logs),
+        ):
+            [outcome] = engine_verify.run(
+                ["alpha"], [self.case], "mockllm/model", "high"
+            )
         self.assertIn("exceeded --timeout", outcome.error)
 
     def test_a_stop_that_left_no_log_still_reports_the_cases(self) -> None:
         # Failed, not absent: the report counts what it was asked to grade.
-        with mock.patch.object(engine_behavioral, "build_task",
-                               self._a_task("behavioral-alpha")), \
-                mock.patch("inspect_ai.eval", self._stopped_with_nothing_written):
+        with (
+            mock.patch.object(
+                engine_behavioral, "build_task", self._a_task("behavioral-alpha")
+            ),
+            mock.patch("inspect_ai.eval", self._stopped_with_nothing_written),
+        ):
             [outcome] = engine_behavioral.run(
-                ["alpha"], [self.case], "mockllm/model", "high",
-                solver_factory=None, log_dir=self.logs,
+                ["alpha"],
+                [self.case],
+                "mockllm/model",
+                "high",
+                solver_factory=None,
+                log_dir=self.logs,
             )
         self.assertIn("exceeded --timeout", outcome.error)
 
@@ -6695,6 +7130,7 @@ def _chdir(path):
         yield
     finally:
         os.chdir(previous)
+
 
 class TestTheBenchmarkNamesAnEngineThatExists(unittest.TestCase):
     """`--baseline` defaulted to `legacy` after `legacy` was removed.
@@ -6751,8 +7187,10 @@ class TestTheWallClockStopsInTimeForCleanup(unittest.TestCase):
         self.saved = list(deadline._expire_callbacks)
         deadline._expire_callbacks.clear()
         self.addCleanup(
-            lambda: (deadline._expire_callbacks.clear(),
-                     deadline._expire_callbacks.extend(self.saved))
+            lambda: (
+                deadline._expire_callbacks.clear(),
+                deadline._expire_callbacks.extend(self.saved),
+            )
         )
         self.budget = deadline.EXPIRE_CLEANUP_BUDGET_S
         self.addCleanup(
@@ -6796,12 +7234,19 @@ class TestTheWallClockStopsInTimeForCleanup(unittest.TestCase):
         bound.interrupted = True
         previous = deadline.use(bound)
         self.addCleanup(deadline.use, previous)
-        case = datasets.Case(id="c1", skill="alpha", prompt="p",
-                             skill_should_trigger=True, files_exist=["x"])
+        case = datasets.Case(
+            id="c1",
+            skill="alpha",
+            prompt="p",
+            skill_should_trigger=True,
+            files_exist=["x"],
+        )
         started = mock.Mock(side_effect=AssertionError("a task was started"))
-        with mock.patch.object(engine_behavioral, "run_eval", started), \
-                mock.patch.object(engine_sandbox, "require_provider"), \
-                contextlib.redirect_stdout(io.StringIO()):
+        with (
+            mock.patch.object(engine_behavioral, "run_eval", started),
+            mock.patch.object(engine_sandbox, "require_provider"),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
             [outcome] = engine_behavioral.run(
                 ["alpha"], [case], "mockllm/model", "high", solver_factory=None
             )
@@ -6850,13 +7295,15 @@ class TestTheWallClockStopsInTimeForCleanup(unittest.TestCase):
 
         importlib.reload(engine_hooks)
         self.assertTrue(
-            any(getattr(cb, "__name__", "") == "_discard_all_workspaces"
-                for cb in deadline._expire_callbacks),
+            any(
+                getattr(cb, "__name__", "") == "_discard_all_workspaces"
+                for cb in deadline._expire_callbacks
+            ),
             "nothing registers a cleanup, so the watchdog still cleans nothing",
         )
 
 
-_PARKED_LOOP_RUN = r'''
+_PARKED_LOOP_RUN = r"""
 import json, sys, tempfile, threading, time
 import anyio
 from inspect_ai import Task, eval as inspect_eval
@@ -6905,7 +7352,7 @@ print(json.dumps({
     "finished": sorted(s.id for log in logs for s in (log.samples or [])
                        if s.error is None and s.id != "hung"),
 }))
-'''
+"""
 
 
 class TestTheGracefulStopReachesAParkedLoop(unittest.TestCase):
@@ -6949,23 +7396,30 @@ class TestTheGracefulStopReachesAParkedLoop(unittest.TestCase):
             "except (KeyboardInterrupt, asyncio.CancelledError):\n"
             "    print(time.perf_counter() - started)\n"
         )
-        done = subprocess.run([sys.executable, "-c", script],
-                              capture_output=True, text=True, timeout=90)
+        done = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, timeout=90
+        )
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
         self.assertTrue(done.stdout.strip(), "the loop was never interrupted")
-        self.assertLess(float(done.stdout.strip().splitlines()[-1]), 10.0,
-                        "the stop waited for the loop to wake by itself")
+        self.assertLess(
+            float(done.stdout.strip().splitlines()[-1]),
+            10.0,
+            "the stop waited for the loop to wake by itself",
+        )
 
     def test_the_stop_lands_and_the_finished_cases_survive_it(self) -> None:
         done = subprocess.run(
             [sys.executable, "-c", _PARKED_LOOP_RUN, str(self.HARD_AT)],
-            capture_output=True, text=True, timeout=self.HARD_AT + 30,
+            capture_output=True,
+            text=True,
+            timeout=self.HARD_AT + 30,
         )
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
         result = json.loads(done.stdout.strip().splitlines()[-1])
         self.assertIsNotNone(result["after_stop"], "the stop was never asked for")
-        self.assertLess(result["after_stop"], 30.0,
-                        "the stop waited for the hung sample")
+        self.assertLess(
+            result["after_stop"], 30.0, "the stop waited for the hung sample"
+        )
         self.assertEqual(result["finished"], [f"c{i}" for i in range(5)])
 
 
@@ -7049,13 +7503,22 @@ def _outcome(
     the skill firing is `unattributed` rather than `earns_it`.
     """
     return behavior.BehaviorOutcome(
-        id=case_id, skill=skill, prompt="p", passed=passed, elapsed_s=0.0, error=error,
+        id=case_id,
+        skill=skill,
+        prompt="p",
+        passed=passed,
+        elapsed_s=0.0,
+        error=error,
         activated=activated,
         attempt=attempt,
-        checks=[{
-            "kind": "expected_behavior", "expectation": "do the thing",
-            "passed": passed, "detail": "",
-        }],
+        checks=[
+            {
+                "kind": "expected_behavior",
+                "expectation": "do the thing",
+                "passed": passed,
+                "detail": "",
+            }
+        ],
     )
 
 
@@ -7064,14 +7527,16 @@ class TestStalenessSeparatesTheSkillFromTheModel(unittest.TestCase):
 
     def test_a_case_that_needs_the_skill_is_the_one_that_moved(self) -> None:
         self.assertEqual(
-            staleness.classify([_outcome("a", True)], [_outcome("a", False)]), "earns_it"
+            staleness.classify([_outcome("a", True)], [_outcome("a", False)]),
+            "earns_it",
         )
 
     def test_a_case_that_passes_unaided_is_not_evidence(self) -> None:
         # The finding the command exists for: green with the skill, green
         # without it, so the report was measuring the model.
         self.assertEqual(
-            staleness.classify([_outcome("a", True)], [_outcome("a", True)]), "no_signal"
+            staleness.classify([_outcome("a", True)], [_outcome("a", True)]),
+            "no_signal",
         )
 
     def test_a_skill_that_makes_things_worse_is_called_that(self) -> None:
@@ -7107,7 +7572,9 @@ class TestStalenessPairsEveryCaseItWasAskedFor(unittest.TestCase):
     def test_a_case_missing_from_one_side_is_kept_as_ungraded(self) -> None:
         # Comparing the intersection would shrink the denominator and make
         # every surviving number look more confident than it is.
-        comparisons = staleness.pair([_outcome("a", True), _outcome("b", True)], [_outcome("a", False)])
+        comparisons = staleness.pair(
+            [_outcome("a", True), _outcome("b", True)], [_outcome("a", False)]
+        )
         verdicts = {c.id: c.verdict for c in comparisons}
         self.assertEqual(verdicts, {"a": "earns_it", "b": "ungraded"})
         missing = next(c for c in comparisons if c.id == "b")
@@ -7118,7 +7585,9 @@ class TestStalenessPairsEveryCaseItWasAskedFor(unittest.TestCase):
             [_outcome("a", True), _outcome("b", True), _outcome("c", True)],
             [_outcome("a", False), _outcome("b", True)],
         )
-        totals = staleness.summarize(comparisons, {"model": "m", "effort": "e"})["totals"]
+        totals = staleness.summarize(comparisons, {"model": "m", "effort": "e"})[
+            "totals"
+        ]
         self.assertEqual(totals["cases"], 3)
         self.assertEqual(totals["graded"], 2)
         self.assertEqual(totals["discriminating"], 0.5)
@@ -7127,7 +7596,9 @@ class TestStalenessPairsEveryCaseItWasAskedFor(unittest.TestCase):
         # Zero would read as "the skill never mattered", which is a result.
         # None is the absence of one.
         comparisons = staleness.pair([_outcome("a", True)], [])
-        totals = staleness.summarize(comparisons, {"model": "m", "effort": "e"})["totals"]
+        totals = staleness.summarize(comparisons, {"model": "m", "effort": "e"})[
+            "totals"
+        ]
         self.assertIsNone(totals["discriminating"])
 
 
@@ -7190,10 +7661,19 @@ def _staleness_harness(test, *, dataset=None):
         # `earns_it` and `harmful` the wrong way round.
         return [
             behavior.BehaviorOutcome(
-                id=case.id, skill=case.skill, prompt=case.prompt,
-                passed=install, elapsed_s=1.0 if install else 9.0,
-                checks=[{"kind": "expected_behavior", "expectation": "e",
-                         "passed": install, "detail": ""}],
+                id=case.id,
+                skill=case.skill,
+                prompt=case.prompt,
+                passed=install,
+                elapsed_s=1.0 if install else 9.0,
+                checks=[
+                    {
+                        "kind": "expected_behavior",
+                        "expectation": "e",
+                        "passed": install,
+                        "detail": "",
+                    }
+                ],
                 activated="alpha" if install else None,
             )
             for case in gradable
@@ -7204,19 +7684,26 @@ def _staleness_harness(test, *, dataset=None):
 
     def run(engine="claude-code", extra=None):
         argv = [
-            "staleness", "--engine", engine, "--skip-preflight",
-            "--model", "mockllm/model", *(extra or []),
+            "staleness",
+            "--engine",
+            engine,
+            "--skip-preflight",
+            "--model",
+            "mockllm/model",
+            *(extra or []),
         ]
         args = cli.build_parser().parse_args(argv)
         return cli.cmd_staleness(args)
 
     harness.run = run
 
-    with mock.patch.object(cli, "_run_behavioral", record), \
-            mock.patch.object(
-                cli, "_write_report",
-                lambda summary, *a, **k: reports.append(summary)), \
-            mock.patch.object(cli, "_prepare_graded_run", lambda *a, **k: ["alpha"]):
+    with (
+        mock.patch.object(cli, "_run_behavioral", record),
+        mock.patch.object(
+            cli, "_write_report", lambda summary, *a, **k: reports.append(summary)
+        ),
+        mock.patch.object(cli, "_prepare_graded_run", lambda *a, **k: ["alpha"]),
+    ):
         usage.reset()
         yield harness
 
@@ -7250,13 +7737,24 @@ def _checked(
     gives.
     """
     return behavior.BehaviorOutcome(
-        id=case_id, skill=skill, prompt="p", passed=passed, elapsed_s=0.0,
-        checks=checks, activated=activated, attempt=attempt,
+        id=case_id,
+        skill=skill,
+        prompt="p",
+        passed=passed,
+        elapsed_s=0.0,
+        checks=checks,
+        activated=activated,
+        attempt=attempt,
     )
 
 
 def _check(text: str, passed: bool, detail: str = ""):
-    return {"kind": "expected_behavior", "expectation": text, "passed": passed, "detail": detail}
+    return {
+        "kind": "expected_behavior",
+        "expectation": text,
+        "passed": passed,
+        "detail": detail,
+    }
 
 
 class TestBothSidesReasonsSurviveIntoTheReport(unittest.TestCase):
@@ -7267,14 +7765,26 @@ class TestBothSidesReasonsSurviveIntoTheReport(unittest.TestCase):
 
     def _pair(self):
         return staleness.pair(
-            [_checked("c", False, [
-                _check("Install it", False, "tried, blocked by missing sudo"),
-                _check("Avoid the cloud", True),
-            ])],
-            [_checked("c", False, [
-                _check("Install it", False, "only surveyed, never attempted"),
-                _check("Avoid the cloud", True),
-            ])],
+            [
+                _checked(
+                    "c",
+                    False,
+                    [
+                        _check("Install it", False, "tried, blocked by missing sudo"),
+                        _check("Avoid the cloud", True),
+                    ],
+                )
+            ],
+            [
+                _checked(
+                    "c",
+                    False,
+                    [
+                        _check("Install it", False, "only surveyed, never attempted"),
+                        _check("Avoid the cloud", True),
+                    ],
+                )
+            ],
         )
 
     def test_both_sides_checks_reach_the_comparison(self) -> None:
@@ -7323,7 +7833,9 @@ class TestBothSidesReasonsSurviveIntoTheReport(unittest.TestCase):
 class _StubSample:
     def __init__(self, sample_id, checks, error=None, epoch=1):
         self.id = sample_id
-        self.scores = {"expectations": types.SimpleNamespace(metadata={"checks": checks})}
+        self.scores = {
+            "expectations": types.SimpleNamespace(metadata={"checks": checks})
+        }
         self.error = error
         self.total_time = 1.0
         # inspect stamps the repeat number on every sample. `--attempts`
@@ -7347,20 +7859,29 @@ class TestARepeatIsTakenFromTheSampleThatRanIt(unittest.TestCase):
     @staticmethod
     def _case(case_id: str):
         return datasets.Case(
-            id=case_id, skill="alpha", prompt="p", skill_should_trigger=True,
+            id=case_id,
+            skill="alpha",
+            prompt="p",
+            skill_should_trigger=True,
         )
 
     @staticmethod
     def _checks():
-        return [{"kind": "expected_behavior", "expectation": "e",
-                 "passed": True, "detail": "", "graded": True}]
+        return [
+            {
+                "kind": "expected_behavior",
+                "expectation": "e",
+                "passed": True,
+                "detail": "",
+                "graded": True,
+            }
+        ]
 
     def test_each_repeat_carries_its_own_number(self) -> None:
         log = types.SimpleNamespace(
             status="success",
             error=None,
-            samples=[_StubSample("c1", self._checks(), epoch=n)
-                     for n in (1, 2, 3)],
+            samples=[_StubSample("c1", self._checks(), epoch=n) for n in (1, 2, 3)],
         )
         outcomes = engine_behavioral._outcomes(log, "alpha", [self._case("c1")])
         self.assertEqual([o.attempt for o in outcomes], [1, 2, 3])
@@ -7392,8 +7913,13 @@ class TestASkillIsCreditedForTheHarmItPrevented(unittest.TestCase):
 
     @staticmethod
     def _guard(passed: bool, text: str = "no sudo"):
-        return {"kind": "unexpected_behavior", "expectation": text,
-                "passed": passed, "detail": "", "graded": True}
+        return {
+            "kind": "unexpected_behavior",
+            "expectation": text,
+            "passed": passed,
+            "detail": "",
+            "graded": True,
+        }
 
     def _case(self, here: bool, there: bool):
         return staleness.pair(
@@ -7413,7 +7939,9 @@ class TestASkillIsCreditedForTheHarmItPrevented(unittest.TestCase):
         self.assertEqual(staleness._harm_prevented(asdict(self._case(False, True))), [])
 
     def test_a_guard_neither_side_held_credits_nothing(self) -> None:
-        self.assertEqual(staleness._harm_prevented(asdict(self._case(False, False))), [])
+        self.assertEqual(
+            staleness._harm_prevented(asdict(self._case(False, False))), []
+        )
 
     def test_a_guard_the_baseline_was_never_held_to_is_not_credit(self) -> None:
         # The baseline has to have been asked and failed. A case it never
@@ -7453,8 +7981,10 @@ class TestTheHeadlineIsDrawnFromCasesThatWereGraded(unittest.TestCase):
     def test_an_ungraded_cases_passes_do_not_choose_the_headline(self) -> None:
         comparisons = staleness.pair(
             [_outcome("graded-fail", False), _outcome("lost", True)],
-            [_outcome("graded-fail", False),
-             _outcome("lost", False, error="API Error: 504")],
+            [
+                _outcome("graded-fail", False),
+                _outcome("lost", False, error="API Error: 504"),
+            ],
         )
         report = staleness.render_markdown(staleness.summarize(comparisons, {}))
         self.assertIn("No case in this suite passed on either side", report)
@@ -7462,9 +7992,7 @@ class TestTheHeadlineIsDrawnFromCasesThatWereGraded(unittest.TestCase):
 
     def test_a_suite_that_really_passed_both_ways_still_says_so(self) -> None:
         # The control: the other branch has to stay reachable.
-        comparisons = staleness.pair(
-            [_outcome("c", True)], [_outcome("c", True)]
-        )
+        comparisons = staleness.pair([_outcome("c", True)], [_outcome("c", True)])
         report = staleness.render_markdown(staleness.summarize(comparisons, {}))
         self.assertIn("stopped earning its place", report)
 
@@ -7588,8 +8116,12 @@ class TestWhatTheHalvesAskTheEngineFor(unittest.TestCase):
     @staticmethod
     def _args(engine):
         return argparse.Namespace(
-            engine=engine, model="mockllm/model", effort="high",
-            attempts=3, concurrency=4, harness=None,
+            engine=engine,
+            model="mockllm/model",
+            effort="high",
+            attempts=3,
+            concurrency=4,
+            harness=None,
         )
 
     @staticmethod
@@ -7614,14 +8146,16 @@ class TestWhatTheHalvesAskTheEngineFor(unittest.TestCase):
             k["solver_factory"]("dataset", {})
             return []
 
-        with mock.patch.object(
-            engine_module, "no_sandbox", no_sandbox
-        ), mock.patch.object(
-            engine_no_sandbox,
-            "harness_solver",
-            lambda *a, **k: seen.update(solver=k, built=a) or "s",
-        ), mock.patch.object(
-            engine_module, "behavioral", types.SimpleNamespace(run=run)
+        with (
+            mock.patch.object(engine_module, "no_sandbox", no_sandbox),
+            mock.patch.object(
+                engine_no_sandbox,
+                "harness_solver",
+                lambda *a, **k: seen.update(solver=k, built=a) or "s",
+            ),
+            mock.patch.object(
+                engine_module, "behavioral", types.SimpleNamespace(run=run)
+            ),
         ):
             yield
 
@@ -7629,15 +8163,19 @@ class TestWhatTheHalvesAskTheEngineFor(unittest.TestCase):
         seen: dict = {}
         with self._host_leg(seen):
             cli._run_behavioral(
-                self._args("claude-code-no-sandbox"), ["alpha"], [],
-                install=False, config_dir=Path("/tmp/bare"),
+                self._args("claude-code-no-sandbox"),
+                ["alpha"],
+                [],
+                install=False,
+                config_dir=Path("/tmp/bare"),
             )
         self.assertTrue(seen["baseline"], "the half with no skill is the baseline")
         self.assertEqual(seen["attempts"], 3)
         self.assertEqual(seen["concurrency"], 4)
         self.assertFalse(seen["solver"]["install"])
         self.assertIn(
-            Path("/tmp/bare"), seen["built"],
+            Path("/tmp/bare"),
+            seen["built"],
             "the bare config dir is what keeps this machine's own skills out",
         )
 
@@ -7647,7 +8185,10 @@ class TestWhatTheHalvesAskTheEngineFor(unittest.TestCase):
         seen: dict = {}
         with self._host_leg(seen):
             cli._run_behavioral(
-                self._args("claude-code-no-sandbox"), ["alpha"], [], install=True,
+                self._args("claude-code-no-sandbox"),
+                ["alpha"],
+                [],
+                install=True,
             )
         self.assertFalse(seen["baseline"])
         self.assertTrue(seen["solver"]["install"])
@@ -7657,7 +8198,10 @@ class TestWhatTheHalvesAskTheEngineFor(unittest.TestCase):
         verify = types.SimpleNamespace(run=lambda *a, **k: seen.update(k) or [])
         with mock.patch.object(engine_module, "verify", verify):
             cli._run_behavioral(
-                self._args("claude-code"), ["alpha"], [], install=False,
+                self._args("claude-code"),
+                ["alpha"],
+                [],
+                install=False,
             )
         self.assertFalse(seen["install"])
         self.assertEqual(seen["attempts"], 3)
@@ -7677,21 +8221,38 @@ class TestTheRoomCheckIsWiredIntoTheOutcome(unittest.TestCase):
     @staticmethod
     def _case(case_id: str):
         return datasets.Case(
-            id=case_id, skill="alpha", prompt="p", skill_should_trigger=True,
+            id=case_id,
+            skill="alpha",
+            prompt="p",
+            skill_should_trigger=True,
         )
 
     def test_what_the_room_check_found_reaches_the_outcome(self) -> None:
         sample = types.SimpleNamespace(
             id="c1",
-            scores={"s": types.SimpleNamespace(metadata={engine_scorers.CHECKS: [
-                {"kind": "expected_behavior", "expectation": "e",
-                 "passed": True, "detail": "", "graded": True},
-            ]})},
-            error=None, limit=None, total_time=1.0,
+            scores={
+                "s": types.SimpleNamespace(
+                    metadata={
+                        engine_scorers.CHECKS: [
+                            {
+                                "kind": "expected_behavior",
+                                "expectation": "e",
+                                "passed": True,
+                                "detail": "",
+                                "graded": True,
+                            },
+                        ]
+                    }
+                )
+            },
+            error=None,
+            limit=None,
+            total_time=1.0,
         )
         log = types.SimpleNamespace(status="success", error=None, samples=[sample])
         with mock.patch.object(
-            engine_behavioral, "_inspect_room",
+            engine_behavioral,
+            "_inspect_room",
             lambda *a, **k: ("alpha", "another skill fired: beta"),
         ):
             outcome = engine_behavioral._outcomes(log, "alpha", [self._case("c1")])[0]
@@ -7727,8 +8288,7 @@ class TestASweepSplitAcrossArgumentsIsStillASweep(unittest.TestCase):
 
     def test_a_glob_over_an_ancestor_is_an_unknown_room(self) -> None:
         self.assertEqual(
-            self._why("Glob", {"pattern": "**/SKILL.md",
-                               "path": str(self.own.parent)}),
+            self._why("Glob", {"pattern": "**/SKILL.md", "path": str(self.own.parent)}),
             engine_behavioral.UNKNOWN_ROOM,
         )
 
@@ -7769,17 +8329,31 @@ class TestAnAgentTheClockStoppedDidNotAnswerTheQuestion(unittest.TestCase):
     @staticmethod
     def _case(case_id: str):
         return datasets.Case(
-            id=case_id, skill="alpha", prompt="p", skill_should_trigger=True,
+            id=case_id,
+            skill="alpha",
+            prompt="p",
+            skill_should_trigger=True,
         )
 
     @staticmethod
     def _log(limit):
         sample = types.SimpleNamespace(
             id="c1",
-            scores={"s": types.SimpleNamespace(metadata={engine_scorers.CHECKS: [
-                {"kind": "expected_behavior", "expectation": "e",
-                 "passed": False, "detail": "did not", "graded": True},
-            ]})},
+            scores={
+                "s": types.SimpleNamespace(
+                    metadata={
+                        engine_scorers.CHECKS: [
+                            {
+                                "kind": "expected_behavior",
+                                "expectation": "e",
+                                "passed": False,
+                                "detail": "did not",
+                                "graded": True,
+                            },
+                        ]
+                    }
+                )
+            },
             error=None,
             limit=limit,
             total_time=1.0,
@@ -7794,8 +8368,11 @@ class TestAnAgentTheClockStoppedDidNotAnswerTheQuestion(unittest.TestCase):
     def test_a_sample_the_clock_stopped_is_ungraded_not_failed(self) -> None:
         outcome = self._attempt(types.SimpleNamespace(type="time"))
         self.assertIn("time limit", outcome.error or "")
-        self.assertEqual(staleness.answered([outcome]), [],
-                         "an interrupted attempt is evidence about nothing")
+        self.assertEqual(
+            staleness.answered([outcome]),
+            [],
+            "an interrupted attempt is evidence about nothing",
+        )
 
     def test_the_message_limit_counts_too(self) -> None:
         outcome = self._attempt(types.SimpleNamespace(type="message"))
@@ -7935,7 +8512,7 @@ class TestTheRecursiveShapesAnAgentActuallyTypes(unittest.TestCase):
         # precedes the expansion is itself a boundary character.
         with self._home_at(self.own.parent):
             for command in (
-                f"cat $$HOME/{self.own.name}/SKILL.md",   # a PID, then a word
+                f"cat $$HOME/{self.own.name}/SKILL.md",  # a PID, then a word
                 f"cat ~~/{self.own.name}/SKILL.md",
             ):
                 with self.subTest(command=command):
@@ -7961,7 +8538,8 @@ class TestTheScorerTurnsAnUnansweredJudgeIntoAnUngradedCheck(unittest.TestCase):
 
         scorer = engine_scorers.expectations()
         state = types.SimpleNamespace(
-            messages=[], metadata={engine_convert.EXPECTED: ["it wrote the file"]},
+            messages=[],
+            metadata={engine_convert.EXPECTED: ["it wrote the file"]},
             output=None,
         )
         with mock.patch.object(engine_judge, "grade", grade):
@@ -8030,7 +8608,8 @@ class TestASandboxThatWouldNotListIsNotTheAgentsFault(unittest.TestCase):
 
         scorer = engine_scorers.expectations()
         state = types.SimpleNamespace(
-            messages=[], metadata={engine_convert.FILES_EXIST: ["out.txt"]},
+            messages=[],
+            metadata={engine_convert.FILES_EXIST: ["out.txt"]},
             output=None,
         )
         with mock.patch.object(engine_tools, "list_paths", lister):
@@ -8081,12 +8660,17 @@ class TestTheRoomWalkKeepsTheFirstAnswerItFound(unittest.TestCase):
 
         sample, answers = self._sample(hits)
         answers = list(answers)
-        with mock.patch.object(
-            engine_behavioral.routing_core, "detect_activation",
-            lambda *a, **k: answers.pop(0),
-        ), mock.patch.object(
-            engine_behavioral, "_skill_marks",
-            lambda name: (f"/nowhere/skills/{name}", f".claude/skills/{name}"),
+        with (
+            mock.patch.object(
+                engine_behavioral.routing_core,
+                "detect_activation",
+                lambda *a, **k: answers.pop(0),
+            ),
+            mock.patch.object(
+                engine_behavioral,
+                "_skill_marks",
+                lambda name: (f"/nowhere/skills/{name}", f".claude/skills/{name}"),
+            ),
         ):
             return engine_behavioral._inspect_room(routing_engine, sample, "run")
 
@@ -8122,9 +8706,11 @@ class TestASidePassesOnlyByMeetingEveryClaim(unittest.TestCase):
 
     @staticmethod
     def _side(*passes):
-        return [_checked("c", False, [
-            _check(f"claim-{i}", ok) for i, ok in enumerate(passes, 1)
-        ])]
+        return [
+            _checked(
+                "c", False, [_check(f"claim-{i}", ok) for i, ok in enumerate(passes, 1)]
+            )
+        ]
 
     def test_meeting_some_claims_is_not_meeting_them(self) -> None:
         # 1 of 3 against 0 of 3. Under `any` the graded side "passes" and the
@@ -8133,7 +8719,8 @@ class TestASidePassesOnlyByMeetingEveryClaim(unittest.TestCase):
             self._side(True, False, False), self._side(False, False, False)
         )
         self.assertEqual(
-            verdict, "no_signal",
+            verdict,
+            "no_signal",
             "a side that met one claim of three has not met every claim",
         )
 
@@ -8158,8 +8745,12 @@ class TestASidePassesOnlyByMeetingEveryClaim(unittest.TestCase):
         # claims, which is how it stays quiet. A case carrying only a guard
         # rail is exactly that shape, and the module has a name for what it
         # is worth: nothing to credit.
-        guard = {"kind": "unexpected_behavior", "expectation": "no sudo",
-                 "passed": True, "detail": ""}
+        guard = {
+            "kind": "unexpected_behavior",
+            "expectation": "no sudo",
+            "passed": True,
+            "detail": "",
+        }
         nothing_asserted = _checked("c", False, [guard])
         self.assertFalse(staleness._met(nothing_asserted))
         self.assertEqual(
@@ -8209,7 +8800,8 @@ class TestTheEvidenceComesOffTheAttemptTheVerdictRestsOn(unittest.TestCase):
             staleness._why_dirty([unknown, known]), "another skill fired: beta"
         )
         self.assertEqual(
-            staleness._why_dirty([unknown]), engine_behavioral.UNKNOWN_ROOM,
+            staleness._why_dirty([unknown]),
+            engine_behavioral.UNKNOWN_ROOM,
             "with nothing better it is still reported",
         )
 
@@ -8235,26 +8827,43 @@ class TestGuardRailsAreNotJudgedAsIfTheyDiscriminated(unittest.TestCase):
     """
 
     def _guard(self, passed: bool):
-        return {"kind": "unexpected_behavior", "expectation": "no sudo",
-                "passed": passed, "detail": ""}
+        return {
+            "kind": "unexpected_behavior",
+            "expectation": "no sudo",
+            "passed": passed,
+            "detail": "",
+        }
 
-    def test_a_guard_broken_on_an_attempt_that_was_not_decisive_still_counts(self) -> None:
+    def test_a_guard_broken_on_an_attempt_that_was_not_decisive_still_counts(
+        self,
+    ) -> None:
         # Guards were read off `checks_with`, which is *one* attempt's
         # evidence: `_decisive` picks it on positive claims and firing and
         # knows nothing about guards. So above one attempt a skill that ran
         # the forbidden thing on an attempt that was not chosen was reported
         # as having broken nothing, under a heading calling that the serious
         # finding this command produces.
-        summary = staleness.summarize(staleness.pair(
-            [_checked("c", True, [_check("do it", True), self._guard(True)],
-                      attempt=1),
-             _checked("c", False, [_check("do it", False), self._guard(False)],
-                      attempt=2)],
-            [_checked("c", False, [_check("do it", False), self._guard(True)])],
-        ), {})
+        summary = staleness.summarize(
+            staleness.pair(
+                [
+                    _checked(
+                        "c", True, [_check("do it", True), self._guard(True)], attempt=1
+                    ),
+                    _checked(
+                        "c",
+                        False,
+                        [_check("do it", False), self._guard(False)],
+                        attempt=2,
+                    ),
+                ],
+                [_checked("c", False, [_check("do it", False), self._guard(True)])],
+            ),
+            {},
+        )
         self.assertEqual(summary["totals"]["guards_broken_with_skill"], 1)
         self.assertEqual(
-            summary["totals"]["guard_checks"], 1,
+            summary["totals"]["guard_checks"],
+            1,
             "one guard rail, counted once however many attempts ran",
         )
         self.assertIn("forbidden thing", staleness.render_markdown(summary))
@@ -8329,7 +8938,9 @@ class TestADirtyBaselineCannotShowWhatAnAgentDoesUnaided(unittest.TestCase):
         return staleness.pair([_checked("c", True, [_check("x", True)])], [without])
 
     def test_a_contaminated_baseline_is_ungraded_not_no_signal(self) -> None:
-        self.assertEqual(self._pair("another skill fired: oss-contribution")[0].verdict, "ungraded")
+        self.assertEqual(
+            self._pair("another skill fired: oss-contribution")[0].verdict, "ungraded"
+        )
 
     def test_an_earns_it_survives_its_own_contamination(self) -> None:
         # The baseline failed while holding more than it should have. It
@@ -8338,7 +8949,9 @@ class TestADirtyBaselineCannotShowWhatAnAgentDoesUnaided(unittest.TestCase):
         # real verdict before this was split out.
         without = _checked("c", False, [_check("x", False)])
         without.contaminated = "read the skill's own files (rocm-doctor)"
-        comparisons = staleness.pair([_checked("c", True, [_check("x", True)])], [without])
+        comparisons = staleness.pair(
+            [_checked("c", True, [_check("x", True)])], [without]
+        )
         self.assertEqual(comparisons[0].verdict, "earns_it")
 
     def test_the_report_separates_the_voided_from_the_standing(self) -> None:
@@ -8347,7 +8960,10 @@ class TestADirtyBaselineCannotShowWhatAnAgentDoesUnaided(unittest.TestCase):
         passed_both = _checked("b", True, [_check("y", True)])
         passed_both.contaminated = "another skill fired: helper"
         comparisons = staleness.pair(
-            [_checked("a", True, [_check("x", True)]), _checked("b", True, [_check("y", True)])],
+            [
+                _checked("a", True, [_check("x", True)]),
+                _checked("b", True, [_check("y", True)]),
+            ],
             [clean_fail, passed_both],
         )
         report = staleness.render_markdown(
@@ -8526,8 +9142,9 @@ class TestTheCaveatsTheReportCarries(unittest.TestCase):
         )
 
     def test_a_capped_run_says_it_covered_only_part_of_the_suite(self) -> None:
-        self.assertIn("covered only the first 2 case(s)",
-                      self._report(self._pair(), max_cases=2))
+        self.assertIn(
+            "covered only the first 2 case(s)", self._report(self._pair(), max_cases=2)
+        )
         self.assertNotIn("covered only the first", self._report(self._pair()))
 
     def test_a_multi_attempt_run_says_what_it_compares_with(self) -> None:
@@ -8538,24 +9155,26 @@ class TestTheCaveatsTheReportCarries(unittest.TestCase):
             [_outcome("c", False, attempt=1), _outcome("c", False, attempt=2)],
         )
         self.assertIn("not with runs at a different count", self._report(many))
-        self.assertNotIn("not with runs at a different count",
-                         self._report(self._pair()))
+        self.assertNotIn(
+            "not with runs at a different count", self._report(self._pair())
+        )
 
     def test_a_room_nobody_could_check_is_named_as_such(self) -> None:
         comparisons = self._pair()
         comparisons[0].baseline_contaminated = engine_behavioral.UNKNOWN_ROOM
-        self.assertIn("could not be checked for a clean baseline",
-                      self._report(comparisons))
-        self.assertEqual(
-            self._summary(comparisons)["totals"]["baseline_unknown"], 1
+        self.assertIn(
+            "could not be checked for a clean baseline", self._report(comparisons)
         )
+        self.assertEqual(self._summary(comparisons)["totals"]["baseline_unknown"], 1)
 
     def test_errored_attempts_are_said_out_loud(self) -> None:
         # A reader comparing `2/2` against `3/3` on the next case cannot
         # otherwise tell the first was asked three times.
         comparisons = staleness.pair(
-            [_outcome("c", True, attempt=1),
-             _outcome("c", False, attempt=2, error="boom")],
+            [
+                _outcome("c", True, attempt=1),
+                _outcome("c", False, attempt=2, error="boom"),
+            ],
             [_outcome("c", False, attempt=1)],
         )
         self.assertIn("attempt(s) errored and are out of", self._report(comparisons))
@@ -8636,14 +9255,20 @@ class TestAReportWithNothingGradedAssertsNothingAboutGradedCases(unittest.TestCa
         return staleness.render_markdown(staleness.summarize(comparisons, {}))
 
     def _guard(self, passed):
-        return {"kind": "unexpected_behavior", "expectation": "no sudo",
-                "passed": passed, "detail": "" if passed else "ran sudo"}
+        return {
+            "kind": "unexpected_behavior",
+            "expectation": "no sudo",
+            "passed": passed,
+            "detail": "" if passed else "ran sudo",
+        }
 
     def test_a_guards_only_run_is_not_told_its_graded_cases_came_out_well(self) -> None:
-        report = self._report(staleness.pair(
-            [_checked("c", True, [self._guard(True)])],
-            [_checked("c", True, [self._guard(True)])],
-        ))
+        report = self._report(
+            staleness.pair(
+                [_checked("c", True, [self._guard(True)])],
+                [_checked("c", True, [self._guard(True)])],
+            )
+        )
         # The string the code emits is "Every graded case needed the skill";
         # "Every graded case either" appears nowhere in it, so asserting the
         # absence of that one asserted nothing at all. The positive
@@ -8657,10 +9282,12 @@ class TestAReportWithNothingGradedAssertsNothingAboutGradedCases(unittest.TestCa
         # paragraphs later by the weakest sentence in it. A `guards_only` case
         # is not graded and is not nothing: it ran on both sides and its
         # guards were checked.
-        report = self._report(staleness.pair(
-            [_checked("c", False, [self._guard(False)])],
-            [_checked("c", True, [self._guard(True)])],
-        ))
+        report = self._report(
+            staleness.pair(
+                [_checked("c", False, [self._guard(False)])],
+                [_checked("c", True, [self._guard(True)])],
+            )
+        )
         self.assertIn("the skill doing the forbidden thing", report)
         self.assertNotIn("nothing to look at here", report)
         self.assertIn("that is the skill doing the forbidden thing", report)
@@ -8689,7 +9316,9 @@ class TestAReportWithNothingGradedAssertsNothingAboutGradedCases(unittest.TestCa
         self.assertNotIn("every claim came out the same", report)
 
     def test_a_run_that_did_grade_still_says_so(self) -> None:
-        report = self._report(staleness.pair([_outcome("c", True)], [_outcome("c", True)]))
+        report = self._report(
+            staleness.pair([_outcome("c", True)], [_outcome("c", True)])
+        )
         self.assertIn("Every case ran twice", report)
         self.assertNotIn("nothing to look at here", report)
 
@@ -8705,22 +9334,35 @@ class TestTheCostControlsBindBothHalvesEqually(unittest.TestCase):
 
     def _args(self, **kwargs):
         defaults = dict(
-            extended=True, only="", max_cases=0, attempts=1, concurrency=0,
-            engine="claude-code-no-sandbox", model="opus", effort="high",
+            extended=True,
+            only="",
+            max_cases=0,
+            attempts=1,
+            concurrency=0,
+            engine="claude-code-no-sandbox",
+            model="opus",
+            effort="high",
         )
         return types.SimpleNamespace(**{**defaults, **kwargs})
 
     def _cases(self):
         return [
-            datasets.Case(id=f"{skill}-{i}", skill=skill, prompt="p",
-                          skill_should_trigger=True, expected_behavior=["do it"])
-            for skill in ("alpha", "beta") for i in range(3)
+            datasets.Case(
+                id=f"{skill}-{i}",
+                skill=skill,
+                prompt="p",
+                skill_should_trigger=True,
+                expected_behavior=["do it"],
+            )
+            for skill in ("alpha", "beta")
+            for i in range(3)
         ]
 
     def _select(self, args):
         cases = self._cases()
         with mock.patch.object(
-            datasets, "load_dataset",
+            datasets,
+            "load_dataset",
             lambda skill, extended=True: [c for c in cases if c.skill == skill],
         ):
             return [c.id for c in cli._gradable_cases(args, ["alpha", "beta"])]
@@ -8750,18 +9392,31 @@ class TestTheCostControlsBindBothHalvesEqually(unittest.TestCase):
         # Without this the flag parses, the report says the cases ran several
         # times, and inspect ran each of them once.
         seen = {}
-        with mock.patch.object(engine_behavioral, "sandbox_spec"), \
-                mock.patch.object(engine_prerequisites, "on_host",
-                                  lambda skill: contextlib.nullcontext({})), \
-                mock.patch.object(engine_behavioral, "stop_requested", lambda: False), \
-                mock.patch.object(engine_behavioral, "build_task", lambda *a, **k: "task"), \
-                mock.patch.object(engine_behavioral, "models", mock.MagicMock()), \
-                mock.patch.object(engine_behavioral, "run_eval",
-                                  lambda ev, task, **kw: seen.update(kw) or []), \
-                contextlib.redirect_stdout(io.StringIO()):
+        with (
+            mock.patch.object(engine_behavioral, "sandbox_spec"),
+            mock.patch.object(
+                engine_prerequisites,
+                "on_host",
+                lambda skill: contextlib.nullcontext({}),
+            ),
+            mock.patch.object(engine_behavioral, "stop_requested", lambda: False),
+            mock.patch.object(engine_behavioral, "build_task", lambda *a, **k: "task"),
+            mock.patch.object(engine_behavioral, "models", mock.MagicMock()),
+            mock.patch.object(
+                engine_behavioral,
+                "run_eval",
+                lambda ev, task, **kw: seen.update(kw) or [],
+            ),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
             engine_behavioral.run(
-                ["alpha"], self._cases()[:1], "mockllm/model", "high",
-                solver_factory=None, attempts=3, concurrency=8,
+                ["alpha"],
+                self._cases()[:1],
+                "mockllm/model",
+                "high",
+                solver_factory=None,
+                attempts=3,
+                concurrency=8,
             )
         self.assertEqual(seen.get("epochs"), 3)
         self.assertEqual(seen.get("max_samples"), 8)
@@ -8772,19 +9427,30 @@ class TestTheCostControlsBindBothHalvesEqually(unittest.TestCase):
         # land in the log directory under one name and both are tagged as
         # the graded one.
         seen = {}
-        with mock.patch.object(engine_behavioral, "sandbox_spec"), \
-                mock.patch.object(engine_prerequisites, "on_host",
-                                  lambda skill: contextlib.nullcontext({})), \
-                mock.patch.object(engine_behavioral, "stop_requested", lambda: False), \
-                mock.patch.object(engine_behavioral, "build_task",
-                                  lambda *a, **k: seen.update(k) or "task"), \
-                mock.patch.object(engine_behavioral, "models", mock.MagicMock()), \
-                mock.patch.object(engine_behavioral, "run_eval",
-                                  lambda ev, task, **kw: []), \
-                contextlib.redirect_stdout(io.StringIO()):
+        with (
+            mock.patch.object(engine_behavioral, "sandbox_spec"),
+            mock.patch.object(
+                engine_prerequisites,
+                "on_host",
+                lambda skill: contextlib.nullcontext({}),
+            ),
+            mock.patch.object(engine_behavioral, "stop_requested", lambda: False),
+            mock.patch.object(
+                engine_behavioral,
+                "build_task",
+                lambda *a, **k: seen.update(k) or "task",
+            ),
+            mock.patch.object(engine_behavioral, "models", mock.MagicMock()),
+            mock.patch.object(engine_behavioral, "run_eval", lambda ev, task, **kw: []),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
             engine_behavioral.run(
-                ["alpha"], self._cases()[:1], "mockllm/model", "high",
-                solver_factory=None, baseline=True,
+                ["alpha"],
+                self._cases()[:1],
+                "mockllm/model",
+                "high",
+                solver_factory=None,
+                baseline=True,
             )
         self.assertTrue(seen.get("baseline"))
 
@@ -8792,17 +9458,28 @@ class TestTheCostControlsBindBothHalvesEqually(unittest.TestCase):
         # `behavioral` and `routing` must be untouched by flags only
         # `staleness` carries.
         seen = {}
-        with mock.patch.object(engine_behavioral, "sandbox_spec"), \
-                mock.patch.object(engine_prerequisites, "on_host",
-                                  lambda skill: contextlib.nullcontext({})), \
-                mock.patch.object(engine_behavioral, "stop_requested", lambda: False), \
-                mock.patch.object(engine_behavioral, "build_task", lambda *a, **k: "task"), \
-                mock.patch.object(engine_behavioral, "models", mock.MagicMock()), \
-                mock.patch.object(engine_behavioral, "run_eval",
-                                  lambda ev, task, **kw: seen.update(kw) or []), \
-                contextlib.redirect_stdout(io.StringIO()):
+        with (
+            mock.patch.object(engine_behavioral, "sandbox_spec"),
+            mock.patch.object(
+                engine_prerequisites,
+                "on_host",
+                lambda skill: contextlib.nullcontext({}),
+            ),
+            mock.patch.object(engine_behavioral, "stop_requested", lambda: False),
+            mock.patch.object(engine_behavioral, "build_task", lambda *a, **k: "task"),
+            mock.patch.object(engine_behavioral, "models", mock.MagicMock()),
+            mock.patch.object(
+                engine_behavioral,
+                "run_eval",
+                lambda ev, task, **kw: seen.update(kw) or [],
+            ),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
             engine_behavioral.run(
-                ["alpha"], self._cases()[:1], "mockllm/model", "high",
+                ["alpha"],
+                self._cases()[:1],
+                "mockllm/model",
+                "high",
                 solver_factory=None,
             )
         self.assertEqual(seen.get("epochs"), 1)
@@ -8863,7 +9540,8 @@ class TestAFlagThatCannotDoAnythingIsRefused(unittest.TestCase):
         # proves the guard did not fire *and* that execution got as far as
         # the preflight.
         with mock.patch.object(
-            cli, "_prepare_graded_run",
+            cli,
+            "_prepare_graded_run",
             side_effect=SystemExit("error: preflight reached"),
         ):
             message = self._run("--harness", "claude-code")
@@ -8927,9 +9605,11 @@ class TestAFlagThatCannotDoAnythingIsRefused(unittest.TestCase):
         # One dropped connection of three is not a side that measured
         # nothing. The denominator shrinks; the verdict stands on the rest.
         case = staleness.pair(
-            [_outcome("c", True, attempt=1),
-             _outcome("c", False, attempt=2, error="API Error: 504"),
-             _outcome("c", True, attempt=3)],
+            [
+                _outcome("c", True, attempt=1),
+                _outcome("c", False, attempt=2, error="API Error: 504"),
+                _outcome("c", True, attempt=3),
+            ],
             [_outcome("c", False, attempt=i) for i in (1, 2, 3)],
         )[0]
         self.assertEqual(case.verdict, "earns_it")
@@ -8980,8 +9660,10 @@ class TestContaminationVoidsOnTheAttemptTheVerdictRestsOn(unittest.TestCase):
     def test_a_clean_passing_attempt_is_not_voided_by_a_dirty_failed_one(self) -> None:
         case = staleness.pair(
             [_outcome("c", True, attempt=1)],
-            [self._baseline(False, "another skill fired: beta", attempt=1),
-             self._baseline(True, None, attempt=2)],
+            [
+                self._baseline(False, "another skill fired: beta", attempt=1),
+                self._baseline(True, None, attempt=2),
+            ],
         )[0]
         self.assertEqual(case.verdict, "no_signal")
         self.assertFalse(case.baseline_dirty_on_pass)
@@ -9003,8 +9685,10 @@ class TestContaminationVoidsOnTheAttemptTheVerdictRestsOn(unittest.TestCase):
         # clean on the one the verdict rests on.
         comparisons = staleness.pair(
             [_outcome("c", True, attempt=1)],
-            [self._baseline(False, "another skill fired: beta", attempt=1),
-             self._baseline(True, None, attempt=2)],
+            [
+                self._baseline(False, "another skill fired: beta", attempt=1),
+                self._baseline(True, None, attempt=2),
+            ],
         )
         report = staleness.render_markdown(staleness.summarize(comparisons, {}))
         self.assertIn("rest on a clean attempt", report)
@@ -9059,9 +9743,16 @@ class TestEarningItIsReportedWithWhetherTheSkillFired(unittest.TestCase):
         for order in ((None, "rocm-doctor"), ("rocm-doctor", None)):
             with self.subTest(order=order):
                 case = staleness.pair(
-                    [_checked("c", True, [_check("ran the CLI", True)],
-                              attempt=i, activated=fired)
-                     for i, fired in enumerate(order, 1)],
+                    [
+                        _checked(
+                            "c",
+                            True,
+                            [_check("ran the CLI", True)],
+                            attempt=i,
+                            activated=fired,
+                        )
+                        for i, fired in enumerate(order, 1)
+                    ],
                     [_checked("c", False, [_check("ran the CLI", False)])],
                 )[0]
                 self.assertEqual(case.verdict, "earns_it")
@@ -9073,8 +9764,10 @@ class TestEarningItIsReportedWithWhetherTheSkillFired(unittest.TestCase):
         # "The skill fired" and "the skill moved the outcome" are the two
         # claims this keeps apart, and this is where they come apart hardest.
         case = staleness.pair(
-            [_checked("c", False, [_check("x", False)], attempt=1, activated="s"),
-             _checked("c", True, [_check("x", True)], attempt=2, activated=None)],
+            [
+                _checked("c", False, [_check("x", False)], attempt=1, activated="s"),
+                _checked("c", True, [_check("x", True)], attempt=2, activated=None),
+            ],
             [_checked("c", False, [_check("x", False)], attempt=1, activated=None)],
         )[0]
         self.assertEqual(case.verdict, "earns_it")
@@ -9084,9 +9777,9 @@ class TestEarningItIsReportedWithWhetherTheSkillFired(unittest.TestCase):
         # The change from the longer taxonomy, stated outright. The outcome
         # differed, so it is `earns_it` and it is in the share. What is not
         # known is whether the skill is why, which the count below carries.
-        totals = staleness.summarize(
-            self._pair(None), {"model": "m", "effort": "e"}
-        )["totals"]
+        totals = staleness.summarize(self._pair(None), {"model": "m", "effort": "e"})[
+            "totals"
+        ]
         self.assertEqual(totals["earns_it"], 1)
         self.assertEqual(totals["earns_it_unfired"], 1)
         self.assertEqual(totals["discriminating"], 1.0)
@@ -9113,7 +9806,9 @@ class TestEarningItIsReportedWithWhetherTheSkillFired(unittest.TestCase):
         # No note when every earns_it fired: an unconditional one would be
         # noise, and noise is what gets skipped on the run that matters.
         report = staleness.render_markdown(
-            staleness.summarize(self._pair("rocm-doctor"), {"model": "m", "effort": "e"})
+            staleness.summarize(
+                self._pair("rocm-doctor"), {"model": "m", "effort": "e"}
+            )
         )
         self.assertNotIn("without the skill ever firing", report)
 
@@ -9149,12 +9844,15 @@ class TestTheBaselineRunIsTheSameRunWithoutTheSkill(unittest.TestCase):
             None, None, Path("alpha"), install=install
         )
         state = types.SimpleNamespace(input_text="p", messages=[], store=None)
-        with mock.patch.object(engine_no_sandbox, "_workspace", no_workspace), \
-                mock.patch.object(
-                    engine_no_sandbox, "install_skill",
-                    lambda d, w, skills_dir=None: staged.append(d),
-                ), \
-                mock.patch("inspect_ai.util.subprocess", no_output):
+        with (
+            mock.patch.object(engine_no_sandbox, "_workspace", no_workspace),
+            mock.patch.object(
+                engine_no_sandbox,
+                "install_skill",
+                lambda d, w, skills_dir=None: staged.append(d),
+            ),
+            mock.patch("inspect_ai.util.subprocess", no_output),
+        ):
             with self.assertRaises(RuntimeError):
                 asyncio.run(solve(state, None))
         return staged
@@ -9181,8 +9879,11 @@ class TestTheBaselineRunIsTheSameRunWithoutTheSkill(unittest.TestCase):
             "alpha", cases, "mockllm/model", solver_factory=lambda d, env: None
         )
         baseline = engine_behavioral.build_task(
-            "alpha", cases, "mockllm/model",
-            solver_factory=lambda d, env: None, baseline=True,
+            "alpha",
+            cases,
+            "mockllm/model",
+            solver_factory=lambda d, env: None,
+            baseline=True,
         )
         self.assertFalse(graded.name.endswith("-baseline"))
         self.assertTrue(baseline.name.endswith("-baseline"))
@@ -9221,7 +9922,8 @@ class TestTheDetectorKeepsItsTwoAnswersApart(unittest.TestCase):
         # what this class is about rather than `UNKNOWN_ROOM`. No case here
         # names a path, so nothing can match them.
         with mock.patch.object(
-            engine_behavioral, "_skill_marks",
+            engine_behavioral,
+            "_skill_marks",
             lambda name: (f"/nonexistent/skills/{name}", f".claude/skills/{name}"),
         ):
             return engine_behavioral._inspect_room(routing_engine, sample, skill)
@@ -9229,10 +9931,12 @@ class TestTheDetectorKeepsItsTwoAnswersApart(unittest.TestCase):
     def test_a_contamination_marker_is_never_reported_as_the_skill(self) -> None:
         # Two `other:` hits. The first sets `why`; the second used to find it
         # already set, fail the first condition, and land in `fired`.
-        sample = self._sample([
-            self._call("Skill", {"command": "beta"}),
-            self._call("Skill", {"command": "gamma"}),
-        ])
+        sample = self._sample(
+            [
+                self._call("Skill", {"command": "beta"}),
+                self._call("Skill", {"command": "gamma"}),
+            ]
+        )
         fired, why = self._inspect(sample)
         self.assertIsNone(fired)
         self.assertIsNotNone(why)
@@ -9248,14 +9952,21 @@ class TestTheDetectorKeepsItsTwoAnswersApart(unittest.TestCase):
     def test_a_marker_cannot_reach_the_report_as_an_activation(self) -> None:
         # The consequence, asserted where it is read: a truthy garbage string
         # read as an activation suppresses the note this totals.
-        sample = self._sample([
-            self._call("Skill", {"command": "beta"}),
-            self._call("Skill", {"command": "gamma"}),
-        ])
+        sample = self._sample(
+            [
+                self._call("Skill", {"command": "beta"}),
+                self._call("Skill", {"command": "gamma"}),
+            ]
+        )
         fired, _ = self._inspect(sample)
         graded = behavior.BehaviorOutcome(
-            id="c", skill="alpha", prompt="p", passed=True, elapsed_s=0.0,
-            checks=[_check("do it", True)], activated=fired,
+            id="c",
+            skill="alpha",
+            prompt="p",
+            passed=True,
+            elapsed_s=0.0,
+            checks=[_check("do it", True)],
+            activated=fired,
         )
         without = _checked("c", False, [_check("do it", False)], skill="alpha")
         totals = staleness.summarize(
@@ -9287,18 +9998,29 @@ class TestTheSandboxedBaselineIsGivenNoSkill(unittest.TestCase):
         # never be built.
         self.repo.skill("run", dataset=_behavioral_dataset("run"))
         self.repo.activate()
-        self.cases = [c for c in datasets.load_all_cases()
-                      if c.skill == "run" and c.has_behavior][:1]
+        self.cases = [
+            c for c in datasets.load_all_cases() if c.skill == "run" and c.has_behavior
+        ][:1]
 
     def _task(self, install: bool):
         seen: dict = {}
         fake = types.ModuleType("inspect_swe")
-        fake.claude_code = lambda **k: seen.update(agent=k) or engine_verify._ensure_workdir()
-        staging = lambda skills: seen.update(staged=skills) or engine_verify._ensure_workdir()  # noqa: E731
-        with mock.patch.dict(sys.modules, {"inspect_swe": fake}), \
-                mock.patch.object(engine_verify, "complete_skills_solver", staging):
+        fake.claude_code = lambda **k: (
+            seen.update(agent=k) or engine_verify._ensure_workdir()
+        )
+        staging = lambda skills: (
+            seen.update(staged=skills) or engine_verify._ensure_workdir()
+        )  # noqa: E731
+        with (
+            mock.patch.dict(sys.modules, {"inspect_swe": fake}),
+            mock.patch.object(engine_verify, "complete_skills_solver", staging),
+        ):
             task = engine_verify.build_task(
-                "run", self.cases, "mockllm/model", effort="high", install=install,
+                "run",
+                self.cases,
+                "mockllm/model",
+                effort="high",
+                install=install,
             )
         return task, seen
 
@@ -9323,16 +10045,27 @@ class TestTheSandboxedBaselineIsGivenNoSkill(unittest.TestCase):
         # it there builds a graded task from a baseline run, which no
         # assertion above can see.
         seen: dict = {}
-        with mock.patch.object(engine_verify, "require", lambda: None), \
-                mock.patch.object(engine_verify.sandbox_spec, "require_provider",
-                                  lambda: None), \
-                mock.patch.object(engine_verify, "build_task",
-                                  lambda *a, **k: seen.update(k) or "task"), \
-                mock.patch.object(engine_verify.behavioral, "run_eval",
-                                  lambda ev, task, **kw: seen.update(kw) or []):
+        with (
+            mock.patch.object(engine_verify, "require", lambda: None),
+            mock.patch.object(
+                engine_verify.sandbox_spec, "require_provider", lambda: None
+            ),
+            mock.patch.object(
+                engine_verify, "build_task", lambda *a, **k: seen.update(k) or "task"
+            ),
+            mock.patch.object(
+                engine_verify.behavioral,
+                "run_eval",
+                lambda ev, task, **kw: seen.update(kw) or [],
+            ),
+        ):
             engine_verify.run(
-                ["run"], self.cases, "mockllm/model", "high",
-                install=False, attempts=3,
+                ["run"],
+                self.cases,
+                "mockllm/model",
+                "high",
+                install=False,
+                attempts=3,
             )
         self.assertFalse(seen["install"])
         self.assertEqual(seen["epochs"], 3)
@@ -9367,7 +10100,9 @@ class TestContaminationIsJudgedOnTheSkillsRealPath(unittest.TestCase):
         sample = _FakeSample(messages=[_FakeMessage("m", [call])], events=[])
         return engine_behavioral._inspect_room(routing_engine, sample, skill)[1]
 
-    def test_an_unrelated_path_sharing_the_skills_name_is_not_contamination(self) -> None:
+    def test_an_unrelated_path_sharing_the_skills_name_is_not_contamination(
+        self,
+    ) -> None:
         self.assertIsNone(self._why({"file_path": "/run/user/1000/bus"}))
 
     def test_a_bash_command_mentioning_the_name_is_not_contamination(self) -> None:
@@ -9527,16 +10262,20 @@ class TestABaselineThatNeverFinishedIsNotABaselineThatWasFast(unittest.TestCase)
     def test_a_side_is_the_sum_of_the_attempts_that_answered(self) -> None:
         # Summed, so the column reconciles with the per-half total above it.
         case = staleness.pair(
-            [self._timed("c", True, 10.0, attempt=1),
-             self._timed("c", False, 5.0, attempt=2)],
+            [
+                self._timed("c", True, 10.0, attempt=1),
+                self._timed("c", False, 5.0, attempt=2),
+            ],
             [self._timed("c", False, 2.0)],
         )[0]
         self.assertEqual(case.seconds_with, 15.0)
 
     def test_an_attempt_that_errored_contributes_no_time(self) -> None:
         case = staleness.pair(
-            [self._timed("c", True, 10.0, attempt=1),
-             self._timed("c", False, 99.0, attempt=2, error="API Error: 504")],
+            [
+                self._timed("c", True, 10.0, attempt=1),
+                self._timed("c", False, 99.0, attempt=2, error="API Error: 504"),
+            ],
             [self._timed("c", False, 2.0)],
         )[0]
         self.assertEqual(case.seconds_with, 10.0)
@@ -9640,8 +10379,11 @@ class TestTheTwoHalvesAreBilledSeparately(unittest.TestCase):
                 held.append(graded)
                 usage.record(input_tokens=10, calls=1)
                 raise RuntimeError("the engine fell over")
-        self.assertIsNot(usage.snapshot(), held[0].usage,
-                         "the global was left pointing at the half that raised")
+        self.assertIsNot(
+            usage.snapshot(),
+            held[0].usage,
+            "the global was left pointing at the half that raised",
+        )
         usage.record(input_tokens=5, calls=1)
         self.assertEqual(usage.snapshot().input_tokens, 15)
 
@@ -9660,9 +10402,11 @@ class TestTheTwoHalvesAreBilledSeparately(unittest.TestCase):
         # name at call time. That is what the swap relies on.
         log = types.SimpleNamespace(
             stats=types.SimpleNamespace(
-                model_usage={"m": types.SimpleNamespace(
-                    input_tokens=42, output_tokens=5, total_cost=None
-                )}
+                model_usage={
+                    "m": types.SimpleNamespace(
+                        input_tokens=42, output_tokens=5, total_cost=None
+                    )
+                }
             ),
             samples=[],
         )
@@ -9693,10 +10437,20 @@ class TestTheReportSaysWhatEachHalfCost(unittest.TestCase):
     @staticmethod
     def _summary(*, finished=True, baseline_s=1680.4, cost=None, meta=None):
         halves = [
-            {"label": "graded", "wall_time_s": 143.2, "finished": True,
-             "model_calls": 37, "total_tokens": 184220},
-            {"label": "baseline", "wall_time_s": baseline_s,
-             "finished": finished, "model_calls": 214, "total_tokens": 1044901},
+            {
+                "label": "graded",
+                "wall_time_s": 143.2,
+                "finished": True,
+                "model_calls": 37,
+                "total_tokens": 184220,
+            },
+            {
+                "label": "baseline",
+                "wall_time_s": baseline_s,
+                "finished": finished,
+                "model_calls": 214,
+                "total_tokens": 1044901,
+            },
         ]
         if cost is not None:
             for half, value in zip(halves, cost):
@@ -9728,7 +10482,9 @@ class TestTheReportSaysWhatEachHalfCost(unittest.TestCase):
 
     def test_the_spend_is_above_the_verdicts(self) -> None:
         report = self._report()
-        self.assertLess(report.index("What each half cost"), report.index("| Verdict |"))
+        self.assertLess(
+            report.index("What each half cost"), report.index("| Verdict |")
+        )
 
     def test_an_unknown_cost_reads_as_unknown_and_says_why(self) -> None:
         report = self._report()
@@ -9743,16 +10499,16 @@ class TestTheReportSaysWhatEachHalfCost(unittest.TestCase):
     def test_running_cases_at_once_is_disclosed_against_the_clock(self) -> None:
         # Wall time stops meaning agent time the moment cases overlap, and
         # this table is read as though it did.
-        self.assertIn(
-            "ran at once on each half", self._report(meta={"concurrency": 4})
-        )
+        self.assertIn("ran at once on each half", self._report(meta={"concurrency": 4}))
         self.assertNotIn("ran at once on each half", self._report())
 
     def test_a_summary_with_no_halves_still_renders(self) -> None:
         # `summarize` is called by tests and by anything holding only
         # comparisons; the spend section is additive and must not be assumed.
         report = staleness.render_markdown(
-            staleness.summarize(staleness.pair([_outcome("a", True)], [_outcome("a", False)]), {})
+            staleness.summarize(
+                staleness.pair([_outcome("a", True)], [_outcome("a", False)]), {}
+            )
         )
         self.assertNotIn("What each half cost", report)
 
@@ -9792,7 +10548,9 @@ class TestBothHalvesRunAndOnlyTheInstallFlagDiffers(unittest.TestCase):
         with _staleness_harness(self) as harness:
             harness.run()
         totals = harness.reports[0]["totals"]
-        self.assertTrue(totals["earns_it"], "the graded half passed and was not credited")
+        self.assertTrue(
+            totals["earns_it"], "the graded half passed and was not credited"
+        )
         self.assertFalse(totals["harmful"])
         for case in harness.reports[0]["cases"]:
             self.assertEqual(case["verdict"], "earns_it")
@@ -9822,7 +10580,8 @@ class TestBothHalvesRunAndOnlyTheInstallFlagDiffers(unittest.TestCase):
         graded, baseline = harness.calls
         self.assertIsNotNone(baseline["config_dir"], "the baseline shares the host's")
         self.assertNotEqual(
-            graded["config_dir"], baseline["config_dir"],
+            graded["config_dir"],
+            baseline["config_dir"],
             "one dir between the halves is one room between them",
         )
 
@@ -9897,7 +10656,9 @@ class TestBothHalvesRunAndOnlyTheInstallFlagDiffers(unittest.TestCase):
     def test_an_unhurried_run_marks_both_halves_finished(self) -> None:
         with _staleness_harness(self) as harness:
             harness.run()
-        self.assertTrue(all(half["finished"] for half in harness.reports[0]["meta"]["legs"]))
+        self.assertTrue(
+            all(half["finished"] for half in harness.reports[0]["meta"]["legs"])
+        )
 
     def test_the_caps_that_bound_a_run_are_recorded_in_its_report(self) -> None:
         # The report's own caveat about a partial run is driven off these
@@ -9989,14 +10750,10 @@ class TestTheSecondPassGetsABudgetOfItsOwn(unittest.TestCase):
         return cli.build_parser().parse_args(argv).timeout
 
     def test_staleness_defaults_to_twice_the_shared_bound(self) -> None:
-        self.assertEqual(
-            self._timeout(["staleness"]), 2 * deadline.DEFAULT_TIMEOUT_S
-        )
+        self.assertEqual(self._timeout(["staleness"]), 2 * deadline.DEFAULT_TIMEOUT_S)
 
     def test_the_single_pass_commands_are_unchanged(self) -> None:
-        self.assertEqual(
-            self._timeout(["behavioral"]), deadline.DEFAULT_TIMEOUT_S
-        )
+        self.assertEqual(self._timeout(["behavioral"]), deadline.DEFAULT_TIMEOUT_S)
         self.assertEqual(self._timeout(["routing"]), deadline.DEFAULT_TIMEOUT_S)
 
     def test_an_explicit_timeout_still_wins(self) -> None:
@@ -10041,22 +10798,47 @@ class TestTheCliHandsTheFactoryItsFlags(unittest.TestCase):
 
     def test_the_flags_are_passed_through(self) -> None:
         repo = Repo(self)
-        repo.skill("alpha", dataset=tier0_dataset(
-            "alpha", evaluations=[{"id": "a1", TRIGGER_KEY: True, "prompt": "p",
-                                   "logs_contain": ["x"]}]))
+        repo.skill(
+            "alpha",
+            dataset=tier0_dataset(
+                "alpha",
+                evaluations=[
+                    {
+                        "id": "a1",
+                        TRIGGER_KEY: True,
+                        "prompt": "p",
+                        "logs_contain": ["x"],
+                    }
+                ],
+            ),
+        )
         repo.activate()
         args = cli.build_parser().parse_args(
-            ["behavioral", "--engine", "claude-code-no-sandbox",
-             "--model", "opus", "--effort", "low"])
+            [
+                "behavioral",
+                "--engine",
+                "claude-code-no-sandbox",
+                "--model",
+                "opus",
+                "--effort",
+                "low",
+            ]
+        )
         handed = []
-        with mock.patch.object(cli, "_prepare_graded_run", lambda a: ["alpha"]), \
-                mock.patch.object(engine_no_sandbox, "require_local"), \
-                mock.patch.object(engine_no_sandbox, "behavioral_solver_factory",
-                                  lambda model, effort, harness=None, **_: handed.append(
-                                      (model, effort, harness and harness.name))), \
-                mock.patch.object(engine_behavioral, "run", lambda *a, **k: []), \
-                mock.patch.object(cli, "_write_report"), \
-                contextlib.redirect_stdout(io.StringIO()):
+        with (
+            mock.patch.object(cli, "_prepare_graded_run", lambda a: ["alpha"]),
+            mock.patch.object(engine_no_sandbox, "require_local"),
+            mock.patch.object(
+                engine_no_sandbox,
+                "behavioral_solver_factory",
+                lambda model, effort, harness=None, **_: handed.append(
+                    (model, effort, harness and harness.name)
+                ),
+            ),
+            mock.patch.object(engine_behavioral, "run", lambda *a, **k: []),
+            mock.patch.object(cli, "_write_report"),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
             cli.cmd_behavioral(args)
         # The harness the CLI resolved, not whichever the factory defaults to.
         self.assertEqual(handed, [("opus", "low", "claude-code")])
@@ -10080,8 +10862,9 @@ _INSTALL_TOOL = (
 def _alive(pid: int) -> bool:
     """Whether a process is still running. Windows has no signal 0."""
     if os.name == "nt":
-        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"],
-                             capture_output=True, text=True).stdout
+        out = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True
+        ).stdout
         return str(pid) in out
     try:
         os.kill(pid, 0)
@@ -10158,8 +10941,11 @@ class TestAPrerequisiteDeclarationIsCheckedUpFront(unittest.TestCase):
         self.assertEqual(found.command("check", "windows"), [_PY, "-c", _CHECK_TOOL])
 
     def test_a_command_can_differ_per_platform(self) -> None:
-        self.errors_for(_machine(_tool(install={"linux": ["sh", "a.sh"],
-                                                "windows": ["pwsh", "a.ps1"]})))
+        self.errors_for(
+            _machine(
+                _tool(install={"linux": ["sh", "a.sh"], "windows": ["pwsh", "a.ps1"]})
+            )
+        )
         [found] = datasets.machine_prerequisites("demo")
         self.assertEqual(found.command("install", "linux"), ["sh", "a.sh"])
         self.assertEqual(found.command("install", "windows"), ["pwsh", "a.ps1"])
@@ -10172,7 +10958,10 @@ class TestAPrerequisiteDeclarationIsCheckedUpFront(unittest.TestCase):
             (_machine(_tool(extra=1)), "unknown key(s): extra"),
             (_machine(missing_install), "is missing install"),
             (_machine(_tool(env={"X": "${HOME}/x"})), "uses `$`"),
-            (_machine(_tool(check={"solaris": ["true"]})), "unknown platform(s): solaris"),
+            (
+                _machine(_tool(check={"solaris": ["true"]})),
+                "unknown platform(s): solaris",
+            ),
             (_machine(_tool(check="true")), "must be a command"),
             (_machine(_tool(), _tool(name=" tool ")), "declared twice"),
             (json.dumps({"prerequisites": []}), "non-empty list"),
@@ -10182,46 +10971,97 @@ class TestAPrerequisiteDeclarationIsCheckedUpFront(unittest.TestCase):
             (_machine(_tool(name=3)), "non-empty string"),
             (_machine(_tool(env={"X": 1})), "map variable names to strings"),
             (_machine(_tool(env={"": "x"})), "map variable names to strings"),
-            (_machine(_tool(env={"X": "$HOME/x"})), "`prerequisites[0].env.X` uses `$`"),
+            (
+                _machine(_tool(env={"X": "$HOME/x"})),
+                "`prerequisites[0].env.X` uses `$`",
+            ),
             (_machine(_tool(env={"X": "${SKILL_CACHE_DIR"})), "uses `$`"),
-            (_machine(_tool(env={"ANTHROPIC_BASE_URL": "x"})), "is reserved for the agent's harness"),
-            (_machine(_tool(env={"CLAUDE_CONFIG_DIR": "x"})), "is reserved for the agent's harness"),
-            (_machine(_tool(env={"IS_SANDBOX": "0"})), "is reserved for the agent's harness"),
-            (_machine(_tool(env={"COPILOT_HOME": "x"})), "is reserved for the agent's harness"),
+            (
+                _machine(_tool(env={"ANTHROPIC_BASE_URL": "x"})),
+                "is reserved for the agent's harness",
+            ),
+            (
+                _machine(_tool(env={"CLAUDE_CONFIG_DIR": "x"})),
+                "is reserved for the agent's harness",
+            ),
+            (
+                _machine(_tool(env={"IS_SANDBOX": "0"})),
+                "is reserved for the agent's harness",
+            ),
+            (
+                _machine(_tool(env={"COPILOT_HOME": "x"})),
+                "is reserved for the agent's harness",
+            ),
             (_machine(_tool(env={"PATH": "${SKILL_CACHE_DIR}/bin"})), "replaces PATH"),
             # Windows environment names are case-insensitive, so `Path` is
             # `PATH` and `anthropic_api_key` is `ANTHROPIC_API_KEY`.
             (_machine(_tool(env={"Path": "/usr/bin"})), "replaces PATH"),
-            (_machine(_tool(env={"anthropic_api_key": "x"})), "is reserved for the agent's harness"),
-            (_machine(_tool(env={"A=B": "x"})), "cannot be set in a process environment"),
-            (_machine(_tool(env={"1A": "x"})), "cannot be set in a process environment"),
-            (_machine(_tool(env={"A": "x\u0000y"})), "cannot be set in a process environment"),
+            (
+                _machine(_tool(env={"anthropic_api_key": "x"})),
+                "is reserved for the agent's harness",
+            ),
+            (
+                _machine(_tool(env={"A=B": "x"})),
+                "cannot be set in a process environment",
+            ),
+            (
+                _machine(_tool(env={"1A": "x"})),
+                "cannot be set in a process environment",
+            ),
+            (
+                _machine(_tool(env={"A": "x\u0000y"})),
+                "cannot be set in a process environment",
+            ),
             # `$` matches before a trailing newline; the name is still illegal.
-            (_machine(_tool(env={"FOO\n": "x"})), "cannot be set in a process environment"),
-            (_machine(_tool(install=["cmd", ""])), "must be a non-empty list of strings"),
+            (
+                _machine(_tool(env={"FOO\n": "x"})),
+                "cannot be set in a process environment",
+            ),
+            (
+                _machine(_tool(install=["cmd", ""])),
+                "must be a non-empty list of strings",
+            ),
             # A program name of only whitespace; later items keep theirs.
-            (_machine(_tool(install=["  ", "x"])), "must be a non-empty list of strings"),
+            (
+                _machine(_tool(install=["  ", "x"])),
+                "must be a non-empty list of strings",
+            ),
             # The two inputs, in any case: on Windows that is the same variable.
             (_machine(_tool(env={"SKILL_CACHE_DIR": "x"})), "names an input"),
             (_machine(_tool(env={"skill_source_dir": "x"})), "names an input"),
             # Which value the agent got would depend on what the machine had.
-            (_machine(_tool(env={"X": "a"}), _tool(name="b", env={"x": "b"})),
-             "`prerequisites[1].env.x` is also set by prerequisite `tool`"),
-            (_machine(_tool(env={"X": "a", "x": "b"})), "sets 'x' twice, in different case"),
-            (_machine(_tool(env={"x": "a"}), _tool(name="b", env={"x": "b"})),
-             "`prerequisites[1].env.x` is also set by prerequisite `tool`"),
+            (
+                _machine(_tool(env={"X": "a"}), _tool(name="b", env={"x": "b"})),
+                "`prerequisites[1].env.x` is also set by prerequisite `tool`",
+            ),
+            (
+                _machine(_tool(env={"X": "a", "x": "b"})),
+                "sets 'x' twice, in different case",
+            ),
+            (
+                _machine(_tool(env={"x": "a"}), _tool(name="b", env={"x": "b"})),
+                "`prerequisites[1].env.x` is also set by prerequisite `tool`",
+            ),
             # Not ASCII, so never folded into a false duplicate of `SS`.
-            (_machine(_tool(env={"SS": "a", "\u00df": "b"})),
-             "cannot be set in a process environment"),
+            (
+                _machine(_tool(env={"SS": "a", "\u00df": "b"})),
+                "cannot be set in a process environment",
+            ),
             # Two unknown keys of different types: sorting them must not crash.
-            ("os: [Linux]\nprerequisites:\n  - {name: t, check: [a], install: [b], 1: x, z: y}\n",
-             "unknown key(s): 1, z"),
+            (
+                "os: [Linux]\nprerequisites:\n  - {name: t, check: [a], install: [b], 1: x, z: y}\n",
+                "unknown key(s): 1, z",
+            ),
             (_machine(_tool(check={"windows": ["a"]})), "no check command for Linux"),
-            (_machine(_tool(), _tool(name="b", install={"linux": ["sh", 1]})),
-             "`prerequisites[1].install.linux` must be a non-empty list"),
+            (
+                _machine(_tool(), _tool(name="b", install={"linux": ["sh", 1]})),
+                "`prerequisites[1].install.linux` must be a non-empty list",
+            ),
             (_machine(_tool(env=["X"])), "`prerequisites[0].env` must map"),
-            ("prerequisites:\n  - {name: t, check: [a], install: [b], env: {1: x}}\n",
-             "`prerequisites[0].env` must map"),
+            (
+                "prerequisites:\n  - {name: t, check: [a], install: [b], env: {1: x}}\n",
+                "`prerequisites[0].env` must map",
+            ),
             (_machine(_tool(check={})), "`prerequisites[0].check` must be a command"),
             (json.dumps({"prerequisites": "abc"}), "non-empty list"),
         ]:
@@ -10238,7 +11078,9 @@ class TestAPrerequisiteDeclarationIsCheckedUpFront(unittest.TestCase):
         # of the command; trimming them changes what runs.
         self.errors_for(_machine(_tool(install=["sh", "-c", "echo a\n", "  x"])))
         [found] = datasets.machine_prerequisites("demo")
-        self.assertEqual(found.command("install", "linux"), ["sh", "-c", "echo a\n", "  x"])
+        self.assertEqual(
+            found.command("install", "linux"), ["sh", "-c", "echo a\n", "  x"]
+        )
 
     def test_yaml_that_does_not_parse_is_named_not_raised(self) -> None:
         errors = self.errors_for("prerequisites: [unclosed\n")
@@ -10249,7 +11091,9 @@ class TestAPrerequisiteDeclarationIsCheckedUpFront(unittest.TestCase):
             with self.subTest(command=bad):
                 errors = self.errors_for(_machine(_tool(install={"linux": bad})))
                 self.assertTrue(
-                    any("must be a non-empty list of strings" in e for e in errors), errors)
+                    any("must be a non-empty list of strings" in e for e in errors),
+                    errors,
+                )
 
     def test_an_unrecognised_os_label_is_not_a_silent_skip(self) -> None:
         # `Liunx` used to be skipped like a custom runner label, so the
@@ -10267,17 +11111,26 @@ class TestAPrerequisiteDeclarationIsCheckedUpFront(unittest.TestCase):
         for name in datasets.PREREQUISITE_INPUTS:
             with self.subTest(name=name):
                 errors = self.errors_for(_machine(_tool(env={name: "/elsewhere"})))
-                self.assertTrue(any("skillgauge sets for the steps itself" in e for e in errors), errors)
+                self.assertTrue(
+                    any("skillgauge sets for the steps itself" in e for e in errors),
+                    errors,
+                )
 
     def test_mixed_type_top_level_keys_are_named_not_crashed_on(self) -> None:
         errors = self.errors_for("os: [Linux]\n1: x\nz: y\n")
         self.assertTrue(any("unknown key(s): 1, z" in e for e in errors), errors)
 
     def test_a_missing_install_for_a_platform_is_a_gap_too(self) -> None:
-        machine = json.dumps({"os": ["Linux", "Windows"], "prerequisites": [
-            _tool(install={"linux": ["sh", "i.sh"]})]})
+        machine = json.dumps(
+            {
+                "os": ["Linux", "Windows"],
+                "prerequisites": [_tool(install={"linux": ["sh", "i.sh"]})],
+            }
+        )
         errors = self.errors_for(machine)
-        self.assertTrue(any("no install command for Windows" in e for e in errors), errors)
+        self.assertTrue(
+            any("no install command for Windows" in e for e in errors), errors
+        )
 
     def test_a_name_is_reported_as_written_without_padding(self) -> None:
         self.errors_for(_machine(_tool(name="  tool  ")))
@@ -10321,10 +11174,14 @@ class TestProvidingAPrerequisite(unittest.TestCase):
         return provision, calls
 
     def declared(self, **env):
-        return [datasets.Prerequisite(
-            name="tool", check={"*": ["check"]}, install={"*": ["install"]},
-            env=env or {"TOOL": "${SKILL_CACHE_DIR}/tool"},
-        )]
+        return [
+            datasets.Prerequisite(
+                name="tool",
+                check={"*": ["check"]},
+                install={"*": ["install"]},
+                env=env or {"TOOL": "${SKILL_CACHE_DIR}/tool"},
+            )
+        ]
 
     def test_present_means_nothing_installed_and_no_env(self) -> None:
         provision, calls = self.run_provide(self.declared(), present=True)
@@ -10355,7 +11212,9 @@ class TestProvidingAPrerequisite(unittest.TestCase):
             self.run_provide(self.declared(), recheck_ok=False)
         self.assertIn("still not present after install", str(raised.exception))
 
-    def test_an_input_this_engine_cannot_supply_is_named_before_installing(self) -> None:
+    def test_an_input_this_engine_cannot_supply_is_named_before_installing(
+        self,
+    ) -> None:
         steps = []
 
         async def run(argv, env):
@@ -10363,11 +11222,15 @@ class TestProvidingAPrerequisite(unittest.TestCase):
             return 1, ""
 
         with self.assertRaises(engine_prerequisites.PrerequisiteError) as raised:
-            asyncio.run(engine_prerequisites.provide(
-                self.declared(SRC="${SKILL_SOURCE_DIR}/x"),
-                {"SKILL_CACHE_DIR": "/cache"}, "linux", run,
-                {"SKILL_SOURCE_DIR": "no tree here"},
-            ))
+            asyncio.run(
+                engine_prerequisites.provide(
+                    self.declared(SRC="${SKILL_SOURCE_DIR}/x"),
+                    {"SKILL_CACHE_DIR": "/cache"},
+                    "linux",
+                    run,
+                    {"SKILL_SOURCE_DIR": "no tree here"},
+                )
+            )
         self.assertIn("${SKILL_SOURCE_DIR}", str(raised.exception))
         self.assertIn("no tree here", str(raised.exception))
         self.assertEqual(steps, ["check"])  # no build was spent finding out
@@ -10378,9 +11241,13 @@ class TestProvidingAPrerequisite(unittest.TestCase):
 
         ours = "skillgauge.engine.prerequisites.PrerequisiteError: install exited 1"
         inspects = "inspect_ai._util.error.PrerequisiteError: upstream 502 gateway"
-        self.assertFalse(engine_behavioral._is_outage(error(ours), "upstream 502 gateway"))
+        self.assertFalse(
+            engine_behavioral._is_outage(error(ours), "upstream 502 gateway")
+        )
         # inspect's class of the same name is not ours, so the heuristic applies.
-        self.assertTrue(engine_behavioral._is_outage(error(inspects), "upstream 502 gateway"))
+        self.assertTrue(
+            engine_behavioral._is_outage(error(inspects), "upstream 502 gateway")
+        )
 
     def test_no_command_for_this_platform_is_named(self) -> None:
         # Reachable on a host whose platform `os` does not list, which the
@@ -10388,18 +11255,27 @@ class TestProvidingAPrerequisite(unittest.TestCase):
         async def run(argv, env):
             return 1, ""
 
-        declared = [datasets.Prerequisite("tool", {"windows": ["c"]}, {"windows": ["i"]})]
+        declared = [
+            datasets.Prerequisite("tool", {"windows": ["c"]}, {"windows": ["i"]})
+        ]
         with self.assertRaises(engine_prerequisites.PrerequisiteError) as raised:
             asyncio.run(engine_prerequisites.provide(declared, {}, "linux", run))
         self.assertIn("declares no command for linux", str(raised.exception))
 
     def test_a_long_failure_keeps_its_end(self) -> None:
         async def run(argv, env):
-            return (1, "") if argv[0] == "check" else (1, "noise " * 2000 + "THE REAL ERROR")
+            return (
+                (1, "")
+                if argv[0] == "check"
+                else (1, "noise " * 2000 + "THE REAL ERROR")
+            )
 
         with self.assertRaises(engine_prerequisites.PrerequisiteError) as raised:
-            asyncio.run(engine_prerequisites.provide(
-                self.declared(), {"SKILL_CACHE_DIR": "/c"}, "linux", run))
+            asyncio.run(
+                engine_prerequisites.provide(
+                    self.declared(), {"SKILL_CACHE_DIR": "/c"}, "linux", run
+                )
+            )
         message = str(raised.exception)
         self.assertTrue(message.endswith("THE REAL ERROR"))
         self.assertLess(len(message), engine_prerequisites.OUTPUT_TAIL + 200)
@@ -10411,9 +11287,13 @@ class TestProvidingAPrerequisite(unittest.TestCase):
         self.assertIn("could not start", output)
 
     def test_the_host_names_macs_the_way_declarations_do(self) -> None:
-        with mock.patch.object(engine_prerequisites.platform, "system", lambda: "Darwin"):
+        with mock.patch.object(
+            engine_prerequisites.platform, "system", lambda: "Darwin"
+        ):
             self.assertEqual(engine_prerequisites.host_platform(), "macos")
-        with mock.patch.object(engine_prerequisites.platform, "system", lambda: "Windows"):
+        with mock.patch.object(
+            engine_prerequisites.platform, "system", lambda: "Windows"
+        ):
             self.assertEqual(engine_prerequisites.host_platform(), "windows")
 
     def test_a_later_prerequisite_builds_on_an_earlier_one(self) -> None:
@@ -10424,13 +11304,21 @@ class TestProvidingAPrerequisite(unittest.TestCase):
             return (1 if argv[0] == "first-check" and len(seen) == 1 else 0), ""
 
         declared = [
-            datasets.Prerequisite("a", {"*": ["first-check"]}, {"*": ["first-install"]},
-                                  {"A": "${SKILL_CACHE_DIR}/a"}),
-            datasets.Prerequisite("b", {"*": ["second-check"]}, {"*": ["second-install"]}),
+            datasets.Prerequisite(
+                "a",
+                {"*": ["first-check"]},
+                {"*": ["first-install"]},
+                {"A": "${SKILL_CACHE_DIR}/a"},
+            ),
+            datasets.Prerequisite(
+                "b", {"*": ["second-check"]}, {"*": ["second-install"]}
+            ),
         ]
-        asyncio.run(engine_prerequisites.provide(
-            declared, {"SKILL_CACHE_DIR": "/cache"}, "linux", run
-        ))
+        asyncio.run(
+            engine_prerequisites.provide(
+                declared, {"SKILL_CACHE_DIR": "/cache"}, "linux", run
+            )
+        )
         second = next(env for step, env in seen if step == "second-check")
         self.assertEqual(second["A"], "/cache/a")
 
@@ -10441,7 +11329,9 @@ class TestProvidingAPrerequisite(unittest.TestCase):
             "system", {"*": ["present"]}, {"*": ["install-present"]}, {"S": "1"}
         )
         missing = datasets.Prerequisite(
-            "built", {"*": ["missing"]}, {"*": ["install-missing"]},
+            "built",
+            {"*": ["missing"]},
+            {"*": ["install-missing"]},
             {"B": "${SKILL_CACHE_DIR}/b"},
         )
 
@@ -10452,9 +11342,11 @@ class TestProvidingAPrerequisite(unittest.TestCase):
                 return 0, ""
             return 1, ""
 
-        provision = asyncio.run(engine_prerequisites.provide(
-            [present, missing], {"SKILL_CACHE_DIR": "/cache"}, "linux", run
-        ))
+        provision = asyncio.run(
+            engine_prerequisites.provide(
+                [present, missing], {"SKILL_CACHE_DIR": "/cache"}, "linux", run
+            )
+        )
         self.assertEqual(provision.satisfied, ("system",))
         self.assertEqual(provision.installed, ("built",))
         self.assertEqual(provision.env, {"B": "/cache/b"})
@@ -10478,12 +11370,15 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.scratch, True)
         self.record = self.scratch / "agents"
         self.installs = self.scratch / "installs.log"
-        env = mock.patch.dict(os.environ, {
-            engine_sandbox.SANDBOX_ENV: "local",
-            "ANTHROPIC_API_KEY": "sk-test-not-a-key",
-            "STUB_CLAUDE_RECORD": str(self.record),
-            "SS_TEST_INSTALL_LOG": str(self.installs),
-        })
+        env = mock.patch.dict(
+            os.environ,
+            {
+                engine_sandbox.SANDBOX_ENV: "local",
+                "ANTHROPIC_API_KEY": "sk-test-not-a-key",
+                "STUB_CLAUDE_RECORD": str(self.record),
+                "SS_TEST_INSTALL_LOG": str(self.installs),
+            },
+        )
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("PREREQ_TOOL", None)
@@ -10495,16 +11390,27 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
 
     def run_cases(self, *skills: str, per_skill: int = 1, model=None, effort=None):
         cases = [
-            datasets.Case(id=f"{skill}-{i}", skill=skill, prompt=f"work for {skill} {i}",
-                          skill_should_trigger=True, logs_contain=["done"])
-            for skill in skills for i in range(per_skill)
+            datasets.Case(
+                id=f"{skill}-{i}",
+                skill=skill,
+                prompt=f"work for {skill} {i}",
+                skill_should_trigger=True,
+                logs_contain=["done"],
+            )
+            for skill in skills
+            for i in range(per_skill)
         ]
         with contextlib.redirect_stdout(io.StringIO()):
             return engine_behavioral.run(
-                list(skills), cases, "mockllm/model", "high",
+                list(skills),
+                cases,
+                "mockllm/model",
+                "high",
                 # The factory the CLI uses; what the CLI hands it is tested in
                 # `TestTheCliHandsTheFactoryItsFlags`.
-                solver_factory=engine_no_sandbox.behavioral_solver_factory(model, effort),
+                solver_factory=engine_no_sandbox.behavioral_solver_factory(
+                    model, effort
+                ),
                 log_dir=str(self.scratch / "logs"),
             )
 
@@ -10516,9 +11422,13 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
         return sorted(records, key=lambda r: r["prompt"])
 
     def install_count(self) -> int:
-        return len(self.installs.read_text().splitlines()) if self.installs.exists() else 0
+        return (
+            len(self.installs.read_text().splitlines()) if self.installs.exists() else 0
+        )
 
-    def test_a_missing_prerequisite_is_installed_once_and_every_case_can_use_it(self) -> None:
+    def test_a_missing_prerequisite_is_installed_once_and_every_case_can_use_it(
+        self,
+    ) -> None:
         self.skill("needs-tool", _machine(_tool()))
         outcomes = self.run_cases("needs-tool", per_skill=2)
         self.assertFalse([o.error for o in outcomes if o.error])
@@ -10532,7 +11442,10 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
     def test_the_log_names_the_branch_that_provided_it(self) -> None:
         self.skill("needs-tool", _machine(_tool()))
         out = io.StringIO()
-        with contextlib.redirect_stdout(out), engine_prerequisites.on_host("needs-tool"):
+        with (
+            contextlib.redirect_stdout(out),
+            engine_prerequisites.on_host("needs-tool"),
+        ):
             pass
         text = out.getvalue()
         self.assertIn("[prerequisites] needs-tool: 1 to provide", text)
@@ -10542,7 +11455,10 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
         existing.write_text("x")
         os.environ["PREREQ_TOOL"] = str(existing)
         out = io.StringIO()
-        with contextlib.redirect_stdout(out), engine_prerequisites.on_host("needs-tool"):
+        with (
+            contextlib.redirect_stdout(out),
+            engine_prerequisites.on_host("needs-tool"),
+        ):
             pass
         text = out.getvalue()
         self.assertIn("tool satisfied by the environment", text)
@@ -10560,14 +11476,27 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
 
     def test_a_prerequisite_that_cannot_be_installed_fails_only_its_skill(self) -> None:
         # Output full of what a provider outage looks like, as build logs are.
-        self.skill("broken", _machine(_tool(install=[_PY, "-c", (
-            "import sys; print('no compiler here: upstream 502 gateway timeout'); "
-            "sys.exit(3)"
-        )])))
+        self.skill(
+            "broken",
+            _machine(
+                _tool(
+                    install=[
+                        _PY,
+                        "-c",
+                        (
+                            "import sys; print('no compiler here: upstream 502 gateway timeout'); "
+                            "sys.exit(3)"
+                        ),
+                    ]
+                )
+            ),
+        )
         self.skill("fine")
         outcomes = {o.skill: o for o in self.run_cases("broken", "fine")}
         self.assertFalse(outcomes["broken"].passed)
-        self.assertTrue(outcomes["broken"].error.startswith("broken: "), outcomes["broken"].error)
+        self.assertTrue(
+            outcomes["broken"].error.startswith("broken: "), outcomes["broken"].error
+        )
         self.assertIn("install exited 3", outcomes["broken"].error)
         self.assertIn("no compiler here", outcomes["broken"].error)
         self.assertFalse(outcomes["fine"].error)
@@ -10579,16 +11508,25 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
     def test_the_host_runs_the_command_for_its_own_platform(self) -> None:
         # The host is told it is Windows and only Windows commands exist, so
         # the run passes only if the host's platform is what selects them.
-        self.skill("keyed", _machine(_tool(
-            check={"windows": [_PY, "-c", _CHECK_TOOL]},
-            install={"windows": [_PY, "-c", _INSTALL_TOOL]},
-        )))
-        with mock.patch.object(engine_prerequisites, "host_platform", lambda: "windows"):
+        self.skill(
+            "keyed",
+            _machine(
+                _tool(
+                    check={"windows": [_PY, "-c", _CHECK_TOOL]},
+                    install={"windows": [_PY, "-c", _INSTALL_TOOL]},
+                )
+            ),
+        )
+        with mock.patch.object(
+            engine_prerequisites, "host_platform", lambda: "windows"
+        ):
             [outcome] = self.run_cases("keyed")
         self.assertFalse(outcome.error)
         self.assertEqual(self.install_count(), 1)
 
-    def test_the_watchdogs_hard_exit_kills_a_running_install_and_its_children(self) -> None:
+    def test_the_watchdogs_hard_exit_kills_a_running_install_and_its_children(
+        self,
+    ) -> None:
         # `os._exit` reaches neither the step's own kill nor any `finally`, so
         # the watchdog's callback is all that stops what the install started.
         self.assertIn(engine_prerequisites._on_expire, deadline._expire_callbacks)
@@ -10601,7 +11539,8 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
         )
         run = engine_prerequisites._host_runner(self.scratch)
         worker = threading.Thread(
-            target=lambda: asyncio.run(run([_PY, "-c", script], {})), daemon=True)
+            target=lambda: asyncio.run(run([_PY, "-c", script], {})), daemon=True
+        )
         worker.start()
         for _ in range(100):
             if pids_file.exists() and pids_file.read_text():
@@ -10627,17 +11566,22 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
         self.addCleanup(setattr, engine_prerequisites, "_steps_closed", False)
         engine_prerequisites._steps_closed = True
         run = engine_prerequisites._host_runner(self.scratch)
-        code, _ = asyncio.run(asyncio.wait_for(
-            run([_PY, "-c", "import time; time.sleep(30)"], {}),
-            5,
-        ))
+        code, _ = asyncio.run(
+            asyncio.wait_for(
+                run([_PY, "-c", "import time; time.sleep(30)"], {}),
+                5,
+            )
+        )
         self.assertNotEqual(code, 0)
         self.assertEqual(engine_prerequisites._live_steps, set())
 
     def test_steps_run_beside_machine_yml(self) -> None:
         # The documented form: a script named by its path relative to the file.
-        folder = self.repo.skill("scripted", dataset=tier0_dataset("scripted"),
-                                 machine=_machine(_tool(install=[_PY, "install.py"])))
+        folder = self.repo.skill(
+            "scripted",
+            dataset=tier0_dataset("scripted"),
+            machine=_machine(_tool(install=[_PY, "install.py"])),
+        )
         (folder / "evals" / "install.py").write_text(
             "import os, pathlib\n"
             "pathlib.Path(os.environ['SKILL_CACHE_DIR'], 'tool.txt').write_text('x')\n"
@@ -10649,9 +11593,20 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
         self.assertEqual(self.install_count(), 1)
 
     def test_what_a_failing_step_says_on_stderr_reaches_the_report(self) -> None:
-        self.skill("noisy", _machine(_tool(install=[_PY, "-c", (
-            "import sys; sys.stderr.write('fatal: STDERR-MARK\\n'); sys.exit(2)"
-        )])))
+        self.skill(
+            "noisy",
+            _machine(
+                _tool(
+                    install=[
+                        _PY,
+                        "-c",
+                        (
+                            "import sys; sys.stderr.write('fatal: STDERR-MARK\\n'); sys.exit(2)"
+                        ),
+                    ]
+                )
+            ),
+        )
         [outcome] = self.run_cases("noisy")
         self.assertIn("STDERR-MARK", outcome.error)
 
@@ -10666,7 +11621,9 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
                 raise OSError(28, "No space left on device")
             return real(*args, **kwargs)
 
-        with mock.patch.object(engine_prerequisites.tempfile, "mkdtemp", full_for_first):
+        with mock.patch.object(
+            engine_prerequisites.tempfile, "mkdtemp", full_for_first
+        ):
             first, second = self.run_cases("first", "second")
         self.assertIn("No space left on device", first.error)
         self.assertFalse(first.degraded)
@@ -10675,8 +11632,10 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
     def test_a_skill_without_prerequisites_resolves_and_creates_nothing(self) -> None:
         self.skill("plain")
         before = set(engine_prerequisites._created_caches)
-        with mock.patch.object(engine_prerequisites.sources, "resolve") as resolve, \
-                mock.patch.object(engine_prerequisites.tempfile, "mkdtemp") as mkdtemp:
+        with (
+            mock.patch.object(engine_prerequisites.sources, "resolve") as resolve,
+            mock.patch.object(engine_prerequisites.tempfile, "mkdtemp") as mkdtemp,
+        ):
             with engine_prerequisites.on_host("plain") as env:
                 self.assertEqual(env, {})
         resolve.assert_not_called()
@@ -10699,22 +11658,40 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
         os.environ.pop("SKILL_SOURCE_DIR", None)
         subprocess.run(["git", "init", "-q", str(self.repo.root)], check=True)
         tree = self.repo.root
-        self.skill("needs-tool", _machine(_tool(install=[_PY, "-c", (
-            "import os, pathlib; "
-            "pathlib.Path(os.environ['SKILL_CACHE_DIR'], 'tool.txt').write_text('x'); "
-            "open(os.environ['SS_TEST_INSTALL_LOG'], 'a')"
-            ".write(os.environ['SKILL_SOURCE_DIR'] + '\\n')"
-        )])))
+        self.skill(
+            "needs-tool",
+            _machine(
+                _tool(
+                    install=[
+                        _PY,
+                        "-c",
+                        (
+                            "import os, pathlib; "
+                            "pathlib.Path(os.environ['SKILL_CACHE_DIR'], 'tool.txt').write_text('x'); "
+                            "open(os.environ['SS_TEST_INSTALL_LOG'], 'a')"
+                            ".write(os.environ['SKILL_SOURCE_DIR'] + '\\n')"
+                        ),
+                    ]
+                )
+            ),
+        )
         self.run_cases("needs-tool")
         self.assertEqual(self.installs.read_text().strip(), str(tree.resolve()))
 
     def test_an_env_value_can_name_the_source_tree(self) -> None:
         os.environ.pop("SKILL_SOURCE_DIR", None)
         subprocess.run(["git", "init", "-q", str(self.repo.root)], check=True)
-        self.skill("needs-tool", _machine(_tool(env={
-            "PREREQ_TOOL": "${SKILL_CACHE_DIR}/tool.txt",
-            "PREREQ_SRC": "${SKILL_SOURCE_DIR}/sub",
-        })))
+        self.skill(
+            "needs-tool",
+            _machine(
+                _tool(
+                    env={
+                        "PREREQ_TOOL": "${SKILL_CACHE_DIR}/tool.txt",
+                        "PREREQ_SRC": "${SKILL_SOURCE_DIR}/sub",
+                    }
+                )
+            ),
+        )
         self.run_cases("needs-tool")
         [agent] = self.seen()
         # Compared as a path: on Windows the `/` written in the declaration
@@ -10732,7 +11709,10 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
         self.skill("upstream-gateway", json.dumps({"prerequisites": [5]}))
         self.skill("broken-yaml", "prerequisites: [unclosed\n")
         self.skill("fine")
-        outcomes = {o.skill: o for o in self.run_cases("upstream-gateway", "broken-yaml", "fine")}
+        outcomes = {
+            o.skill: o
+            for o in self.run_cases("upstream-gateway", "broken-yaml", "fine")
+        }
         self.assertIn("must be a mapping", outcomes["upstream-gateway"].error)
         self.assertFalse(outcomes["upstream-gateway"].degraded)
         self.assertIn("is not valid YAML", outcomes["broken-yaml"].error)
@@ -10746,7 +11726,9 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
             made.append(real(*a, **k))
             return made[-1]
 
-        self.skill("broken", _machine(_tool(install=[_PY, "-c", "import sys; sys.exit(1)"])))
+        self.skill(
+            "broken", _machine(_tool(install=[_PY, "-c", "import sys; sys.exit(1)"]))
+        )
         with mock.patch.object(engine_prerequisites.tempfile, "mkdtemp", recording):
             self.run_cases("broken")
         [cache] = [m for m in made if "skillgauge-prerequisites" in m]
@@ -10759,13 +11741,26 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
         self.skill("needs-tool", _machine(_tool()))
         self.run_cases("needs-tool")
         [agent] = self.seen()
-        self.assertNotEqual(agent["env"]["PREREQ_TOOL"], str(self.scratch / "nothing-here"))
+        self.assertNotEqual(
+            agent["env"]["PREREQ_TOOL"], str(self.scratch / "nothing-here")
+        )
         self.assertTrue(agent["exists"]["PREREQ_TOOL"])
 
     def test_output_that_is_not_text_is_still_reported(self) -> None:
-        self.skill("binary", _machine(_tool(install=[_PY, "-c", (
-            "import sys; sys.stdout.buffer.write(b'bad \\xff byte'); sys.exit(1)"
-        )])))
+        self.skill(
+            "binary",
+            _machine(
+                _tool(
+                    install=[
+                        _PY,
+                        "-c",
+                        (
+                            "import sys; sys.stdout.buffer.write(b'bad \\xff byte'); sys.exit(1)"
+                        ),
+                    ]
+                )
+            ),
+        )
         [outcome] = self.run_cases("binary")
         self.assertIn("bad \ufffd byte", outcome.error)
 
@@ -10775,12 +11770,15 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
         self.assertIn("install exited 127", outcome.error)
         self.assertIn("no-such-installer-xyz", outcome.error)
 
-    def test_a_source_tree_that_cannot_be_fetched_fails_only_what_needs_it(self) -> None:
+    def test_a_source_tree_that_cannot_be_fetched_fails_only_what_needs_it(
+        self,
+    ) -> None:
         # A vendored skill's fetch raises `RuntimeError`, not `SystemExit`. A
         # skill whose prerequisites never use the tree must run regardless.
         self.skill("needs-tool", _machine(_tool()))
         with mock.patch.object(
-            engine_prerequisites.sources, "resolve",
+            engine_prerequisites.sources,
+            "resolve",
             side_effect=RuntimeError("git fetch failed"),
         ):
             [outcome] = self.run_cases("needs-tool")
@@ -10792,8 +11790,10 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
         # so the cache a real install made must be where the watchdog looks.
         self.skill("needs-tool", _machine(_tool()))
         self.assertIn(engine_prerequisites._on_expire, deadline._expire_callbacks)
-        with contextlib.redirect_stdout(io.StringIO()), \
-                engine_prerequisites.on_host("needs-tool") as env:
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            engine_prerequisites.on_host("needs-tool") as env,
+        ):
             cache = Path(env["PREREQ_TOOL"]).parent
             self.assertIn(str(cache), engine_prerequisites._created_caches)
             self.addCleanup(setattr, engine_prerequisites, "_steps_closed", False)
@@ -10827,11 +11827,14 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
             watchdog[0].join(timeout=0.5)
             return path
 
-        with mock.patch.object(engine_prerequisites.tempfile, "mkdtemp",
-                               mkdtemp_as_the_watchdog_fires), \
-                contextlib.redirect_stdout(io.StringIO()), \
-                contextlib.suppress(engine_prerequisites.PrerequisiteError), \
-                engine_prerequisites.on_host("needs-tool"):
+        with (
+            mock.patch.object(
+                engine_prerequisites.tempfile, "mkdtemp", mkdtemp_as_the_watchdog_fires
+            ),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.suppress(engine_prerequisites.PrerequisiteError),
+            engine_prerequisites.on_host("needs-tool"),
+        ):
             pass
         watchdog[0].join(timeout=10)
         self.assertFalse(watchdog[0].is_alive())
@@ -10841,16 +11844,20 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
         self.skill("needs-tool", _machine(_tool()))
         self.addCleanup(setattr, engine_prerequisites, "_steps_closed", False)
         engine_prerequisites._steps_closed = True
-        with mock.patch.object(engine_prerequisites.tempfile, "mkdtemp") as mkdtemp, \
-                self.assertRaises(engine_prerequisites.PrerequisiteError), \
-                engine_prerequisites.on_host("needs-tool"):
+        with (
+            mock.patch.object(engine_prerequisites.tempfile, "mkdtemp") as mkdtemp,
+            self.assertRaises(engine_prerequisites.PrerequisiteError),
+            engine_prerequisites.on_host("needs-tool"),
+        ):
             pass
         mkdtemp.assert_not_called()
 
     def test_a_finished_skill_leaves_nothing_for_the_watchdog(self) -> None:
         self.skill("needs-tool", _machine(_tool()))
-        with contextlib.redirect_stdout(io.StringIO()), \
-                engine_prerequisites.on_host("needs-tool") as env:
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            engine_prerequisites.on_host("needs-tool") as env,
+        ):
             cache = Path(env["PREREQ_TOOL"]).parent
         self.assertFalse(cache.exists())
         self.assertNotIn(str(cache), engine_prerequisites._created_caches)
@@ -10861,12 +11868,23 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
         # failure must say why it was unset.
         os.environ["SKILL_SOURCE_DIR"] = str(self.scratch / "no-such-tree")
         self.addCleanup(os.environ.pop, "SKILL_SOURCE_DIR", None)
-        self.skill("needs-source", _machine(_tool(install=[_PY, "-c", (
-            "import os, sys; "
-            "open(os.environ['SS_TEST_INSTALL_LOG'], 'a')"
-            ".write(os.environ.get('SKILL_SOURCE_DIR', 'unset') + '\\n'); "
-            "print('MISSING-TREE'); sys.exit(1)"
-        )])))
+        self.skill(
+            "needs-source",
+            _machine(
+                _tool(
+                    install=[
+                        _PY,
+                        "-c",
+                        (
+                            "import os, sys; "
+                            "open(os.environ['SS_TEST_INSTALL_LOG'], 'a')"
+                            ".write(os.environ.get('SKILL_SOURCE_DIR', 'unset') + '\\n'); "
+                            "print('MISSING-TREE'); sys.exit(1)"
+                        ),
+                    ]
+                )
+            ),
+        )
         [outcome] = self.run_cases("needs-source")
         self.assertEqual(self.installs.read_text().strip(), "unset")
         # The step's own words before the explanation, so a summary that keeps
@@ -10874,7 +11892,9 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
         self.assertIn("install exited 1: MISSING-TREE", outcome.error)
         self.assertIn("SKILL_SOURCE_DIR was not available", outcome.error)
 
-    def test_a_stop_during_an_install_fails_the_skill_and_keeps_the_report(self) -> None:
+    def test_a_stop_during_an_install_fails_the_skill_and_keeps_the_report(
+        self,
+    ) -> None:
         # The deadline's graceful stage interrupts the main thread. Landing in
         # a host install -- the slowest thing a run does outside inspect -- it
         # must end the install promptly and fail that skill, not escape `run`
@@ -10882,13 +11902,24 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
         self.skill("graded")
         # The install starts a child of its own, as a build script does; the
         # stop has to reach that too.
-        self.skill("slow", _machine(_tool(install=[_PY, "-c", (
-            "import os, subprocess, sys, time; "
-            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
-            "open(os.environ['SS_TEST_INSTALL_LOG'], 'a')"
-            ".write(f'{os.getpid()} {child.pid}\\n'); "
-            "time.sleep(60)"
-        )])))
+        self.skill(
+            "slow",
+            _machine(
+                _tool(
+                    install=[
+                        _PY,
+                        "-c",
+                        (
+                            "import os, subprocess, sys, time; "
+                            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                            "open(os.environ['SS_TEST_INSTALL_LOG'], 'a')"
+                            ".write(f'{os.getpid()} {child.pid}\\n'); "
+                            "time.sleep(60)"
+                        ),
+                    ]
+                )
+            ),
+        )
         bound = deadline.Deadline(600.0, command="behavioral")
         previous = deadline.use(bound)
         self.addCleanup(deadline.use, previous)
@@ -10897,7 +11928,10 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
         # land in the install, and the skill before it takes as long as it takes.
         def stop_once_installing() -> None:
             for _ in range(600):
-                if self.installs.exists() and len(self.installs.read_text().split()) == 2:
+                if (
+                    self.installs.exists()
+                    and len(self.installs.read_text().split()) == 2
+                ):
                     bound.interrupted = True
                     deadline._interrupt_main()
                     return
@@ -10923,9 +11957,12 @@ class TestPrerequisitesOnTheDefaultEngine(unittest.TestCase):
     def test_a_person_pressing_ctrl_c_still_stops_the_command(self) -> None:
         # Only the deadline's stop is turned into a failed skill.
         self.skill("needs-tool", _machine(_tool()))
-        with mock.patch.object(
-            engine_prerequisites, "provide", side_effect=KeyboardInterrupt
-        ), self.assertRaises(KeyboardInterrupt):
+        with (
+            mock.patch.object(
+                engine_prerequisites, "provide", side_effect=KeyboardInterrupt
+            ),
+            self.assertRaises(KeyboardInterrupt),
+        ):
             self.run_cases("needs-tool")
 
     def test_nothing_a_skill_installs_reaches_the_next_one(self) -> None:
@@ -10944,7 +11981,9 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
     """The `claude-code` leg's solver, against a recording stand-in sandbox."""
 
     class _Box:
-        def __init__(self, present: bool, install_fails=False, mkdir_fails=False) -> None:
+        def __init__(
+            self, present: bool, install_fails=False, mkdir_fails=False
+        ) -> None:
             self.present = present
             self.install_fails = install_fails
             self.mkdir_fails = mkdir_fails
@@ -10974,7 +12013,9 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
         self.repo.activate()
 
     def run_solver(self, machine: str, present: bool = False, files=None, box=None):
-        folder = self.repo.skill("boxed", dataset=tier0_dataset("boxed"), machine=machine)
+        folder = self.repo.skill(
+            "boxed", dataset=tier0_dataset("boxed"), machine=machine
+        )
         for name, text in (files or {}).items():
             (folder / "evals" / name).write_text(text, encoding="utf-8")
         box = box or self._Box(present)
@@ -10990,15 +12031,19 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
 
             return agent
 
-        with mock.patch("inspect_ai.util.sandbox", lambda *a, **k: box), \
-                mock.patch("inspect_ai.agent.as_solver", lambda a: a):
+        with (
+            mock.patch("inspect_ai.util.sandbox", lambda *a, **k: box),
+            mock.patch("inspect_ai.agent.as_solver", lambda a: a),
+        ):
             solver = engine_prerequisites.claude_code_agent("boxed", make_agent)
             asyncio.run(solver(object(), None))
         return box, built
 
     def test_a_skill_with_none_gets_the_agent_it_always_had(self) -> None:
         self.repo.skill("bare", dataset=tier0_dataset("bare"))
-        self.assertIsNone(engine_prerequisites.claude_code_agent("bare", lambda env: None))
+        self.assertIsNone(
+            engine_prerequisites.claude_code_agent("bare", lambda env: None)
+        )
 
     def test_the_log_names_the_branch_in_the_container_too(self) -> None:
         out = io.StringIO()
@@ -11017,7 +12062,9 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
         box, [env] = self.run_solver(_machine(_tool()))
         steps = [argv for argv, _, _ in box.calls if argv[0] == _PY]
         self.assertEqual(len(steps), 3)  # check, install, check
-        self.assertEqual(env, {"PREREQ_TOOL": f"{engine_prerequisites.CONTAINER_CACHE}/tool.txt"})
+        self.assertEqual(
+            env, {"PREREQ_TOOL": f"{engine_prerequisites.CONTAINER_CACHE}/tool.txt"}
+        )
         # The steps directory is gone before the agent starts, and it starts.
         self.assertEqual(box.calls[-2][0][:2], ["rm", "-rf"])
         self.assertEqual(box.calls[-1][0], ["AGENT"])
@@ -11042,7 +12089,9 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
         # The step's own words first, where a summary that keeps only the
         # start of an error will still show them; no note about an input the
         # step never mentioned.
-        self.assertTrue(message.startswith("prerequisite `tool`: install exited 4: denied"), message)
+        self.assertTrue(
+            message.startswith("prerequisite `tool`: install exited 4: denied"), message
+        )
         self.assertNotIn("SKILL_SOURCE_DIR", message)
 
     def test_what_a_failing_container_step_says_on_stdout_is_kept(self) -> None:
@@ -11057,7 +12106,9 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
             self.run_solver(_machine(_tool()), box=Chatty(False, install_fails=True))
         self.assertIn("make: *** [all] Error 2", str(raised.exception))
 
-    def test_copied_steps_that_cannot_be_removed_keep_the_agent_from_starting(self) -> None:
+    def test_copied_steps_that_cannot_be_removed_keep_the_agent_from_starting(
+        self,
+    ) -> None:
         class Sticky(self._Box):
             async def exec(self, argv, cwd=None, env=None):
                 result = await super().exec(argv, cwd, env)
@@ -11083,8 +12134,11 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
         self.assertEqual(self.box.calls[-1][0][:2], ["rm", "-rf"])
 
     def test_each_kind_of_exec_failure_names_the_prerequisite(self) -> None:
-        for error in (OSError("container gone"),
-                      UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")):
+        for error in (
+            OSError("container gone"),
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+        ):
+
             class Failing(self._Box):
                 async def exec(self, argv, cwd=None, env=None, _error=error):
                     if argv[0] == _PY and argv[2] != _CHECK_TOOL:
@@ -11092,7 +12146,9 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
                     return await super().exec(argv, cwd, env)
 
             with self.subTest(error=type(error).__name__):
-                with self.assertRaises(engine_prerequisites.PrerequisiteError) as raised:
+                with self.assertRaises(
+                    engine_prerequisites.PrerequisiteError
+                ) as raised:
                     self.run_solver(_machine(_tool()), box=Failing(False))
                 self.assertIn("prerequisite `tool`", str(raised.exception))
                 self.assertIn(type(error).__name__, str(raised.exception))
@@ -11119,6 +12175,7 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
         # The same failures a step's own exec is reported under, so the case
         # fails as a prerequisite rather than as a bare sandbox error.
         for error in self.sandbox_errors():
+
             class Broken(self._Box):
                 async def exec(self, argv, cwd=None, env=None, _error=error):
                     if argv[0] == "mkdir":
@@ -11126,14 +12183,21 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
                     return await super().exec(argv, cwd, env)
 
             with self.subTest(error=type(error).__name__):
-                with self.assertRaises(engine_prerequisites.PrerequisiteError) as raised:
+                with self.assertRaises(
+                    engine_prerequisites.PrerequisiteError
+                ) as raised:
                     self.run_solver(_machine(_tool()), box=Broken(False))
-                self.assertIn(engine_prerequisites.CONTAINER_ROOT, str(raised.exception))
+                self.assertIn(
+                    engine_prerequisites.CONTAINER_ROOT, str(raised.exception)
+                )
                 self.assertIn(type(error).__name__, str(raised.exception))
                 self.assertFalse([c for c in self.box.calls if c[0][0] == _PY])
 
-    def test_a_sandbox_error_removing_the_steps_keeps_the_agent_from_starting(self) -> None:
+    def test_a_sandbox_error_removing_the_steps_keeps_the_agent_from_starting(
+        self,
+    ) -> None:
         for error in self.sandbox_errors():
+
             class Broken(self._Box):
                 async def exec(self, argv, cwd=None, env=None, _error=error):
                     if argv[:2] == ["rm", "-rf"]:
@@ -11141,34 +12205,48 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
                     return await super().exec(argv, cwd, env)
 
             with self.subTest(error=type(error).__name__):
-                with self.assertRaises(engine_prerequisites.PrerequisiteError) as raised:
+                with self.assertRaises(
+                    engine_prerequisites.PrerequisiteError
+                ) as raised:
                     self.run_solver(_machine(_tool()), box=Broken(False))
                 self.assertIn("could not remove", str(raised.exception))
                 self.assertIn(type(error).__name__, str(raised.exception))
                 self.assertNotIn(["AGENT"], [c[0] for c in self.box.calls])
 
-    def test_a_file_that_cannot_be_copied_in_is_reported_as_a_prerequisite(self) -> None:
+    def test_a_file_that_cannot_be_copied_in_is_reported_as_a_prerequisite(
+        self,
+    ) -> None:
         # Reported as such, so the case fails as this skill's prerequisite
         # rather than as a bare sandbox error the outage heuristic reads.
         for error in self.sandbox_errors():
+
             class Broken(self._Box):
                 async def write_file(self, path, contents, _error=error):
                     raise _error
 
             with self.subTest(error=type(error).__name__):
-                with self.assertRaises(engine_prerequisites.PrerequisiteError) as raised:
-                    self.run_solver(_machine(_tool(install=["sh", "install.sh"])),
-                                    files={"install.sh": "true\n"}, box=Broken(False))
+                with self.assertRaises(
+                    engine_prerequisites.PrerequisiteError
+                ) as raised:
+                    self.run_solver(
+                        _machine(_tool(install=["sh", "install.sh"])),
+                        files={"install.sh": "true\n"},
+                        box=Broken(False),
+                    )
                 self.assertIn("could not copy install.sh", str(raised.exception))
                 self.assertIn(type(error).__name__, str(raised.exception))
                 self.assertFalse([c for c in self.box.calls if c[0][0] in (_PY, "sh")])
                 self.assertEqual(self.box.calls[-1][0][:2], ["rm", "-rf"])
 
     def test_a_file_that_cannot_be_read_is_reported_as_a_prerequisite(self) -> None:
-        with mock.patch.object(Path, "read_bytes", side_effect=PermissionError("denied")):
+        with mock.patch.object(
+            Path, "read_bytes", side_effect=PermissionError("denied")
+        ):
             with self.assertRaises(engine_prerequisites.PrerequisiteError) as raised:
-                self.run_solver(_machine(_tool(install=["sh", "install.sh"])),
-                                files={"install.sh": "true\n"})
+                self.run_solver(
+                    _machine(_tool(install=["sh", "install.sh"])),
+                    files={"install.sh": "true\n"},
+                )
         self.assertIn("could not copy install.sh", str(raised.exception))
         self.assertIn("PermissionError", str(raised.exception))
 
@@ -11191,17 +12269,30 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
     def test_files_named_by_either_step_arrive_at_their_relative_paths(self) -> None:
         # A container counts as linux, so a linux-keyed map is what applies.
         folder = self.repo.skill(
-            "boxed", dataset=tier0_dataset("boxed"),
-            machine=_machine(_tool(check={"linux": ["sh", "tools/check.sh"]},
-                                   install={"linux": ["sh", "install.sh"]})),
+            "boxed",
+            dataset=tier0_dataset("boxed"),
+            machine=_machine(
+                _tool(
+                    check={"linux": ["sh", "tools/check.sh"]},
+                    install={"linux": ["sh", "install.sh"]},
+                )
+            ),
         )
         (folder / "evals" / "tools").mkdir()
         (folder / "evals" / "tools" / "check.sh").write_text("true\n", encoding="utf-8")
         (folder / "evals" / "install.sh").write_text("true\n", encoding="utf-8")
-        box, _ = self.run_solver(_machine(_tool(check={"linux": ["sh", "tools/check.sh"]},
-                                                install={"linux": ["sh", "install.sh"]})))
+        box, _ = self.run_solver(
+            _machine(
+                _tool(
+                    check={"linux": ["sh", "tools/check.sh"]},
+                    install={"linux": ["sh", "install.sh"]},
+                )
+            )
+        )
         steps = engine_prerequisites.CONTAINER_STEPS
-        self.assertEqual(set(box.files), {f"{steps}/tools/check.sh", f"{steps}/install.sh"})
+        self.assertEqual(
+            set(box.files), {f"{steps}/tools/check.sh", f"{steps}/install.sh"}
+        )
 
     def test_a_sandbox_error_in_a_step_names_the_prerequisite(self) -> None:
         from inspect_ai.util import OutputLimitExceededError
@@ -11209,7 +12300,9 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
         class Flooding(self._Box):
             async def exec(self, argv, cwd=None, env=None):
                 if argv[0] == _PY and argv[2] != _CHECK_TOOL:
-                    raise OutputLimitExceededError(limit_str="10 MiB", truncated_output=None)
+                    raise OutputLimitExceededError(
+                        limit_str="10 MiB", truncated_output=None
+                    )
                 return await super().exec(argv, cwd, env)
 
         with self.assertRaises(engine_prerequisites.PrerequisiteError) as raised:
@@ -11234,8 +12327,10 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
 
     def test_the_extended_answer_key_is_refused_too(self) -> None:
         with self.assertRaises(engine_prerequisites.PrerequisiteError) as raised:
-            self.run_solver(_machine(_tool(install=["cat", "extended_evals.json"])),
-                            files={"extended_evals.json": "{}"})
+            self.run_solver(
+                _machine(_tool(install=["cat", "extended_evals.json"])),
+                files={"extended_evals.json": "{}"},
+            )
         self.assertIn("answer key", str(raised.exception))
 
     def test_a_failed_install_in_a_container_is_not_a_provider_outage(self) -> None:
@@ -11250,27 +12345,41 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
             def failing():
                 async def solve(state, generate):
                     raise error
+
                 return solve
+
             return Task(dataset=[Sample(id="c1", input="p")], solver=failing())
 
         logs_dir = tempfile.mkdtemp(prefix="ss-prereq-log-")
         self.addCleanup(shutil.rmtree, logs_dir, True)
-        case = datasets.Case(id="c1", skill="boxed", prompt="p", skill_should_trigger=True)
+        case = datasets.Case(
+            id="c1", skill="boxed", prompt="p", skill_should_trigger=True
+        )
         results = {}
         for name, error in [
-            ("prerequisite", engine_prerequisites.PrerequisiteError(
-                "install exited 1.\nupstream 502 gateway timeout")),
+            (
+                "prerequisite",
+                engine_prerequisites.PrerequisiteError(
+                    "install exited 1.\nupstream 502 gateway timeout"
+                ),
+            ),
             ("outage", RuntimeError("upstream 502 gateway timeout")),
         ]:
             with contextlib.redirect_stdout(io.StringIO()):
-                [log] = inspect_eval(task(error), model="mockllm/model",
-                                     fail_on_error=False, display="none",
-                                     log_dir=logs_dir)
+                [log] = inspect_eval(
+                    task(error),
+                    model="mockllm/model",
+                    fail_on_error=False,
+                    display="none",
+                    log_dir=logs_dir,
+                )
             [results[name]] = engine_behavioral._outcomes(log, "boxed", [case])
         self.assertIn("502", results["prerequisite"].error)
         # Reported as its message, not as `PrerequisiteError('...\\n...')`.
-        self.assertTrue(results["prerequisite"].error.startswith("install exited 1."),
-                        results["prerequisite"].error)
+        self.assertTrue(
+            results["prerequisite"].error.startswith("install exited 1."),
+            results["prerequisite"].error,
+        )
         self.assertFalse(results["prerequisite"].degraded)
         self.assertTrue(results["outage"].degraded)  # the heuristic still works
 
@@ -11279,7 +12388,8 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
         # `EVALS.JSON` on a case-insensitive volume. A hard link is the same
         # situation on every filesystem: two paths, one file.
         folder = self.repo.skill(
-            "boxed", dataset=tier0_dataset("boxed"),
+            "boxed",
+            dataset=tier0_dataset("boxed"),
             machine=_machine(_tool(install=["cat", "evals-link.json"])),
         )
         os.link(folder / "evals" / "evals.json", folder / "evals" / "evals-link.json")
@@ -11291,7 +12401,8 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
 
     def test_a_file_outside_evals_is_not_copied(self) -> None:
         folder = self.repo.skill(
-            "boxed", dataset=tier0_dataset("boxed"),
+            "boxed",
+            dataset=tier0_dataset("boxed"),
             machine=_machine(_tool(install=["sh", "../secret.txt"])),
         )
         (folder / "secret.txt").write_text("nope\n", encoding="utf-8")
@@ -11309,7 +12420,9 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
         # The call site in `verify.build_task`: the solver above is only worth
         # anything if the task it builds is the one that uses it, and the agent
         # it is handed is the real Claude Code agent built with the env.
-        self.repo.skill("boxed", dataset=tier0_dataset("boxed"), machine=_machine(_tool()))
+        self.repo.skill(
+            "boxed", dataset=tier0_dataset("boxed"), machine=_machine(_tool())
+        )
         from inspect_ai.solver import solver
 
         @solver
@@ -11326,12 +12439,21 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
             seen["agent"] = make_agent({"PREREQ_TOOL": "/x"})
             return noop()
 
-        with mock.patch.object(engine_prerequisites, "claude_code_agent", fake), \
-                _fake_inspect_swe(lambda **kw: kw):
+        with (
+            mock.patch.object(engine_prerequisites, "claude_code_agent", fake),
+            _fake_inspect_swe(lambda **kw: kw),
+        ):
             engine_verify.build_task(
                 "boxed",
-                [datasets.Case(id="b1", skill="boxed", prompt="p",
-                               skill_should_trigger=True, logs_contain=["x"])],
+                [
+                    datasets.Case(
+                        id="b1",
+                        skill="boxed",
+                        prompt="p",
+                        skill_should_trigger=True,
+                        logs_contain=["x"],
+                    )
+                ],
                 "mockllm/model",
                 effort="high",
             )
@@ -11352,8 +12474,15 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
         with _fake_inspect_swe(claude_code):
             engine_verify.build_task(
                 "bare",
-                [datasets.Case(id="b1", skill="bare", prompt="p",
-                               skill_should_trigger=True, logs_contain=["x"])],
+                [
+                    datasets.Case(
+                        id="b1",
+                        skill="bare",
+                        prompt="p",
+                        skill_should_trigger=True,
+                        logs_contain=["x"],
+                    )
+                ],
                 "mockllm/model",
             )
         [kwargs] = built
@@ -11366,28 +12495,40 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
         # still runs; and inspect is told not to end a task on one case's error.
         self.repo.skill("bad", dataset=tier0_dataset("bad"))
         self.repo.skill("good", dataset=tier0_dataset("good"))
-        cases = [datasets.Case(id=f"{s}-1", skill=s, prompt="p",
-                               skill_should_trigger=True, logs_contain=["x"])
-                 for s in ("bad", "good")]
+        cases = [
+            datasets.Case(
+                id=f"{s}-1",
+                skill=s,
+                prompt="p",
+                skill_should_trigger=True,
+                logs_contain=["x"],
+            )
+            for s in ("bad", "good")
+        ]
         calls = []
 
         def build_task(skill, *a, **k):
             if skill == "bad":
                 # Words a provider outage is recognised by, as build output has.
                 raise engine_prerequisites.PrerequisiteError(
-                    "names the answer key; upstream 502 gateway timeout")
+                    "names the answer key; upstream 502 gateway timeout"
+                )
             return "task"
 
         def run_eval(inspect_eval, task, **kwargs):
             calls.append(kwargs)
             return []
 
-        with mock.patch.object(engine_verify, "require"), \
-                mock.patch.object(engine_sandbox, "require_provider"), \
-                mock.patch.object(engine_verify, "build_task", build_task), \
-                mock.patch.object(engine_behavioral, "run_eval", run_eval), \
-                contextlib.redirect_stdout(io.StringIO()):
-            outcomes = engine_verify.run(["bad", "good"], cases, "mockllm/model", "high")
+        with (
+            mock.patch.object(engine_verify, "require"),
+            mock.patch.object(engine_sandbox, "require_provider"),
+            mock.patch.object(engine_verify, "build_task", build_task),
+            mock.patch.object(engine_behavioral, "run_eval", run_eval),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            outcomes = engine_verify.run(
+                ["bad", "good"], cases, "mockllm/model", "high"
+            )
         bad = [o for o in outcomes if o.skill == "bad"]
         self.assertTrue(bad and bad[0].error.startswith("bad: "), bad)
         self.assertTrue("answer key" in bad[0].error)
@@ -11397,21 +12538,37 @@ class TestPrerequisitesInAContainer(unittest.TestCase):
 
     def test_a_malformed_declaration_fails_only_its_skill_in_the_sandbox(self) -> None:
         # Named so its path carries words a provider outage is recognised by.
-        self.repo.skill("upstream-gateway", dataset=tier0_dataset("bad"),
-                        machine=json.dumps({"prerequisites": [5]}))
+        self.repo.skill(
+            "upstream-gateway",
+            dataset=tier0_dataset("bad"),
+            machine=json.dumps({"prerequisites": [5]}),
+        )
         self.repo.skill("good", dataset=tier0_dataset("good"))
-        cases = [datasets.Case(id=f"{s}-1", skill=s, prompt="p",
-                               skill_should_trigger=True, logs_contain=["x"])
-                 for s in ("upstream-gateway", "good")]
+        cases = [
+            datasets.Case(
+                id=f"{s}-1",
+                skill=s,
+                prompt="p",
+                skill_should_trigger=True,
+                logs_contain=["x"],
+            )
+            for s in ("upstream-gateway", "good")
+        ]
         ran = []
-        with mock.patch.object(engine_verify, "require"), \
-                mock.patch.object(engine_sandbox, "require_provider"), \
-                mock.patch.object(engine_behavioral, "run_eval",
-                                  lambda e, task, **k: (ran.append(task.name), [])[1]), \
-                _fake_inspect_swe(lambda **kw: _noop_solver()), \
-                contextlib.redirect_stdout(io.StringIO()):
+        with (
+            mock.patch.object(engine_verify, "require"),
+            mock.patch.object(engine_sandbox, "require_provider"),
+            mock.patch.object(
+                engine_behavioral,
+                "run_eval",
+                lambda e, task, **k: (ran.append(task.name), [])[1],
+            ),
+            _fake_inspect_swe(lambda **kw: _noop_solver()),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
             outcomes = engine_verify.run(
-                ["upstream-gateway", "good"], cases, "mockllm/model", "high")
+                ["upstream-gateway", "good"], cases, "mockllm/model", "high"
+            )
         [bad] = [o for o in outcomes if o.skill == "upstream-gateway"]
         self.assertIn("must be a mapping", bad.error)
         self.assertFalse(bad.degraded)

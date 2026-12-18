@@ -74,12 +74,18 @@ class TestClaudeCodeIsWhatTheEngineAlwaysRan(unittest.TestCase):
         self.assertEqual(
             self.command(model="opus", effort="high"),
             [
-                "claude", "-p",
-                "--output-format", "stream-json", "--verbose",
+                "claude",
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--verbose",
                 "--dangerously-skip-permissions",
-                "--add-dir", "/ws",
-                "--model", "opus",
-                "--effort", "high",
+                "--add-dir",
+                "/ws",
+                "--model",
+                "opus",
+                "--effort",
+                "high",
             ],
         )
 
@@ -99,7 +105,9 @@ class TestClaudeCodeIsWhatTheEngineAlwaysRan(unittest.TestCase):
         self.assertEqual(started[0], "/usr/bin/claude")
         self.assertEqual(started[1:], self.command(model="opus", effort="high")[1:])
 
-    def test_an_executable_that_is_not_found_is_left_for_the_start_to_refuse(self) -> None:
+    def test_an_executable_that_is_not_found_is_left_for_the_start_to_refuse(
+        self,
+    ) -> None:
         with mock.patch("shutil.which", lambda _: None):
             started = harness.get("claude-code").host_command(self.spec())
         self.assertEqual(started[0], "claude")
@@ -115,7 +123,11 @@ class TestClaudeCodeIsWhatTheEngineAlwaysRan(unittest.TestCase):
         # Not the runner's: a container must not inherit its PATH, its HOME or
         # every key on the machine.
         claude = harness.get("claude-code")
-        ambient = {"PATH": "/runner/bin", "HOME": "/home/runner", "ANTHROPIC_API_KEY": "sk-x"}
+        ambient = {
+            "PATH": "/runner/bin",
+            "HOME": "/home/runner",
+            "ANTHROPIC_API_KEY": "sk-x",
+        }
         with mock.patch.dict(os.environ, ambient):
             env = claude.env(self.spec(config_dir="/cfg"))
         self.assertEqual(set(env), {"CLAUDE_CODE_MAX_RETRIES", "CLAUDE_CONFIG_DIR"})
@@ -125,8 +137,11 @@ class TestClaudeCodeIsWhatTheEngineAlwaysRan(unittest.TestCase):
         # caller can override, and the isolation setting on top of everything.
         claude = harness.get("claude-code")
         for retries in (None, "3"):
-            with self.subTest(retries=retries), mock.patch.dict(
-                os.environ, {"CLAUDE_CONFIG_DIR": "/runners/own"}, clear=False
+            with (
+                self.subTest(retries=retries),
+                mock.patch.dict(
+                    os.environ, {"CLAUDE_CONFIG_DIR": "/runners/own"}, clear=False
+                ),
             ):
                 os.environ.pop("CLAUDE_CODE_MAX_RETRIES", None)
                 if retries:
@@ -134,9 +149,13 @@ class TestClaudeCodeIsWhatTheEngineAlwaysRan(unittest.TestCase):
                 expected = dict(os.environ)
                 expected.setdefault("CLAUDE_CODE_MAX_RETRIES", "0")
                 expected["CLAUDE_CONFIG_DIR"] = "/cfg"
-                self.assertEqual(claude.host_env(self.spec(config_dir="/cfg")), expected)
+                self.assertEqual(
+                    claude.host_env(self.spec(config_dir="/cfg")), expected
+                )
 
-    def test_the_cli_is_told_not_to_retry_unless_the_caller_says_otherwise(self) -> None:
+    def test_the_cli_is_told_not_to_retry_unless_the_caller_says_otherwise(
+        self,
+    ) -> None:
         claude = harness.get("claude-code")
         with mock.patch.dict(os.environ, clear=False):
             os.environ.pop("CLAUDE_CODE_MAX_RETRIES", None)
@@ -145,7 +164,10 @@ class TestClaudeCodeIsWhatTheEngineAlwaysRan(unittest.TestCase):
             self.assertEqual(claude.env(self.spec())["CLAUDE_CODE_MAX_RETRIES"], "3")
 
     def test_a_missing_binary_is_refused_by_name(self) -> None:
-        with mock.patch("shutil.which", lambda _: None), self.assertRaises(SystemExit) as raised:
+        with (
+            mock.patch("shutil.which", lambda _: None),
+            self.assertRaises(SystemExit) as raised,
+        ):
             harness.get("claude-code").require()
         self.assertEqual(str(raised.exception), "error: 'claude' CLI not found on PATH")
 
@@ -195,10 +217,13 @@ class TestEveryRegisteredHarnessMeetsTheContract(unittest.TestCase):
                         (
                             hit
                             for event in events
-                            if (hit := routing.detect_activation(
-                                event, expected["skills"],
-                                allow_body_path=not subject.has_skill_tool,
-                            ))
+                            if (
+                                hit := routing.detect_activation(
+                                    event,
+                                    expected["skills"],
+                                    allow_body_path=not subject.has_skill_tool,
+                                )
+                            )
                         ),
                         None,
                     )
@@ -217,7 +242,8 @@ class TestEveryRegisteredHarnessMeetsTheContract(unittest.TestCase):
                 seen = [
                     visible
                     for event in events
-                    if (visible := routing.init_skills(event, expected["skills"])) is not None
+                    if (visible := routing.init_skills(event, expected["skills"]))
+                    is not None
                 ]
                 # A harness with no init event reports nothing, which the engine
                 # words as "the check did not run". It must never report a room
@@ -235,7 +261,9 @@ class TestEveryRegisteredHarnessMeetsTheContract(unittest.TestCase):
             with self.subTest(harness=name):
                 subject = harness.get(name)
                 _, runs = self.fixtures(name)
-                alone = {kind: self.canonical(subject, lines) for kind, lines in runs.items()}
+                alone = {
+                    kind: self.canonical(subject, lines) for kind, lines in runs.items()
+                }
 
                 first, second = subject.normalizer(), subject.normalizer()
                 mixed: dict[str, list[dict]] = {"trigger": [], "no_trigger": []}
@@ -270,11 +298,14 @@ class TestEveryRegisteredHarnessMeetsTheContract(unittest.TestCase):
             with self.subTest(harness=name):
                 subject = harness.get(name)
                 spec = harness.RunSpec(
-                    workspace="ws", prompt="p", config_dir="throwaway-config",
+                    workspace="ws",
+                    prompt="p",
+                    config_dir="throwaway-config",
                 )
                 env = subject.env(spec)
                 self.assertIn(
-                    "throwaway-config", env.values(),
+                    "throwaway-config",
+                    env.values(),
                     "no environment variable points the harness at the throwaway "
                     "config dir, so the runner's own skills would join the room",
                 )
@@ -293,7 +324,12 @@ class TestEveryRegisteredHarnessMeetsTheContract(unittest.TestCase):
         # machine it reads about. A harness either refuses to build that command
         # or builds one with nothing pre-approved. One that ignored the flag would
         # pass every other test here and hand the judge the run of the machine.
-        granting = ("--allow-all", "--allow-all-tools", "--yolo", "--dangerously-skip-permissions")
+        granting = (
+            "--allow-all",
+            "--allow-all-tools",
+            "--yolo",
+            "--dangerously-skip-permissions",
+        )
         for name in harness.names():
             with self.subTest(harness=name):
                 subject = harness.get(name)
@@ -304,7 +340,11 @@ class TestEveryRegisteredHarnessMeetsTheContract(unittest.TestCase):
                 except NotImplementedError:
                     continue
                 self.assertFalse(
-                    [flag for flag in command if flag in granting or "skip-permissions" in flag],
+                    [
+                        flag
+                        for flag in command
+                        if flag in granting or "skip-permissions" in flag
+                    ],
                     f"{name} builds a tool-free command that pre-approves tools: {command}",
                 )
 
@@ -315,13 +355,19 @@ class TestEveryRegisteredHarnessMeetsTheContract(unittest.TestCase):
             with self.subTest(harness=name):
                 subject = harness.get(name)
                 ambient = {
-                    "PATH": "/runner/bin", "HOME": "/home/runner",
-                    "SOME_API_KEY": "sk-secret-value", "SYSTEMROOT": "C:/Windows",
+                    "PATH": "/runner/bin",
+                    "HOME": "/home/runner",
+                    "SOME_API_KEY": "sk-secret-value",
+                    "SYSTEMROOT": "C:/Windows",
                 }
                 with mock.patch.dict(os.environ, ambient):
-                    env = subject.env(harness.RunSpec(
-                        workspace="ws", prompt="p", config_dir="throwaway-config",
-                    ))
+                    env = subject.env(
+                        harness.RunSpec(
+                            workspace="ws",
+                            prompt="p",
+                            config_dir="throwaway-config",
+                        )
+                    )
                 for variable in ambient:
                     self.assertNotIn(variable, env)
                 self.assertTrue(all(isinstance(v, str) for v in env.values()))
@@ -430,7 +476,9 @@ class ForeignHarness(harness.Harness):
             if kind == "command":
                 return [_tool_use("Bash", {"command": event["command"]})]
             if kind == "finished":
-                return [{"type": "result", "subtype": "success", "result": said["text"]}]
+                return [
+                    {"type": "result", "subtype": "success", "result": said["text"]}
+                ]
             return []
 
         return normalize
@@ -439,7 +487,9 @@ class ForeignHarness(harness.Harness):
 def _tool_use(name: str, arguments: dict) -> dict:
     return {
         "type": "assistant",
-        "message": {"content": [{"type": "tool_use", "name": name, "input": arguments}]},
+        "message": {
+            "content": [{"type": "tool_use", "name": name, "input": arguments}]
+        },
     }
 
 
@@ -454,8 +504,12 @@ class TestTheSeamTranslatesAnotherHarnessesEvents(unittest.IsolatedAsyncioTestCa
     async def stream(self, stop_when) -> tuple[list[dict], str | None]:
         spec = harness.RunSpec(workspace=self.tmp, prompt="go")
         events, reason, _, _ = await no_sandbox._stream_until(
-            self.foreign.host_command(spec), "", self.tmp, self.foreign.host_env(spec),
-            stop_when, self.foreign.normalizer(),
+            self.foreign.host_command(spec),
+            "",
+            self.tmp,
+            self.foreign.host_env(spec),
+            stop_when,
+            self.foreign.normalizer(),
         )
         return events, reason
 
@@ -537,15 +591,21 @@ class TestTheEngineRunsACaseWithAnotherHarness(unittest.TestCase):
         task = Task(
             dataset=[Sample(id="c1", input="do the alpha thing")],
             solver=no_sandbox.harness_solver(
-                self.foreign, "mockllm/model", None, self.skill,
-                config_dir=config_dir, stop_when_factory=stop_when_factory,
+                self.foreign,
+                "mockllm/model",
+                None,
+                self.skill,
+                config_dir=config_dir,
+                stop_when_factory=stop_when_factory,
                 extra_env=extra_env,
             ),
             sandbox="local",
         )
         with contextlib.redirect_stdout(io.StringIO()):
             [log] = inspect_eval(
-                task, model="mockllm/model", log_dir=str(Path(self.tmp) / "logs"),
+                task,
+                model="mockllm/model",
+                log_dir=str(Path(self.tmp) / "logs"),
                 display="plain",
             )
         [sample] = log.samples
@@ -579,13 +639,18 @@ class TestTheEngineRunsACaseWithAnotherHarness(unittest.TestCase):
                 Sample(id="silent", input="be silent about the alpha thing"),
             ],
             solver=no_sandbox.harness_solver(
-                ForeignHarness(self.script), "mockllm/model", None, self.skill,
+                ForeignHarness(self.script),
+                "mockllm/model",
+                None,
+                self.skill,
             ),
             sandbox="local",
         )
         with contextlib.redirect_stdout(io.StringIO()):
             [log] = inspect_eval(
-                task, model="mockllm/model", log_dir=str(Path(self.tmp) / "logs"),
+                task,
+                model="mockllm/model",
+                log_dir=str(Path(self.tmp) / "logs"),
                 display="plain",
                 # One at a time, so the second case really does follow the first.
                 max_samples=1,
@@ -603,7 +668,9 @@ class TestTheEngineRunsACaseWithAnotherHarness(unittest.TestCase):
         self.assertEqual(spec.config_dir, str(Path(self.tmp) / "cfg"))
         self.assertIsInstance(spec.workspace, str)
 
-    def test_a_skills_prerequisites_reach_the_agent_under_what_the_harness_sets(self) -> None:
+    def test_a_skills_prerequisites_reach_the_agent_under_what_the_harness_sets(
+        self,
+    ) -> None:
         # `extra_env` is what a skill's prerequisites hand its agent. It goes
         # over the runner's environment but under the harness's own settings,
         # so a prerequisite cannot undo the harness's config isolation -- for
@@ -611,7 +678,10 @@ class TestTheEngineRunsACaseWithAnotherHarness(unittest.TestCase):
         config_dir = Path(self.tmp) / "cfg"
         sample = self.run_case(
             config_dir=config_dir,
-            extra_env={"FOREIGN_PREREQ": "/opt/tool", "FOREIGN_CONFIG": "from-a-prerequisite"},
+            extra_env={
+                "FOREIGN_PREREQ": "/opt/tool",
+                "FOREIGN_CONFIG": "from-a-prerequisite",
+            },
         )
         [(_, command)] = [call for call in self.calls(sample) if call[0] == "Bash"]
         self.assertIn("prereq='/opt/tool'", command["command"])

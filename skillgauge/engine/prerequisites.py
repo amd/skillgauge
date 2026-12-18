@@ -533,7 +533,9 @@ def claude_code_agent(skill: str, make_agent: Callable[[dict[str, str]], object]
                     return f"{type(exc).__name__}: {exc}"
                 return None if result.success else _tail(result.stderr)
 
-            failed = await housekeeping(["mkdir", "-p", CONTAINER_STEPS, CONTAINER_CACHE])
+            failed = await housekeeping(
+                ["mkdir", "-p", CONTAINER_STEPS, CONTAINER_CACHE]
+            )
             if failed is not None:
                 raise PrerequisiteError(
                     f"could not create {CONTAINER_ROOT} in the container: {failed}"

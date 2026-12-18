@@ -253,7 +253,7 @@ Setup a dataset cannot express: cloning a repo, tearing down a container,
 running an external scoring script. Every function is optional:
 
 ```python
-def setup(workspace, case, ctx): ...     # before each case
+def setup(workspace, case, ctx): ...  # before each case
 def teardown(workspace, case, ctx): ...  # after it, even if the agent blew up
 ```
 
@@ -283,8 +283,8 @@ address the guest; writing to `workspace` will not reach it.
 is refused rather than having it silently skipped:
 
 ```python
-def setup_session(cache_dir): ...     # NOT supported
-def check(run, case, ctx): ...        # NOT supported
+def setup_session(cache_dir): ...  # NOT supported
+def check(run, case, ctx): ...  # NOT supported
 ```
 
 `setup_session` is replaced by [prerequisites](#prerequisites). It ran once,
@@ -307,6 +307,7 @@ for it rather than cloning:
 
 ```python
 from skillgauge import sources
+
 
 def setup(workspace, case, ctx):
     source = sources.resolve("my-skill", workspace)

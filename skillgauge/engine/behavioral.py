@@ -142,7 +142,9 @@ def build_task(
         # a harness whose agent is a subprocess hands inspect a placeholder
         # model, and that model's limit is a test value that a single real run
         # exceeds.
-        message_limit=message_limit if message_limit is not None else message_limit_for(model),
+        message_limit=message_limit
+        if message_limit is not None
+        else message_limit_for(model),
         time_limit=task_time_limit(bound),
     )
 
@@ -352,7 +354,7 @@ def _ancestors(marks: tuple[str, ...]) -> set[str]:
         floor = 3 if (parts[0] == "" or ":" in parts[0]) else 1
         while len(parts) > floor:
             parts = parts[:-1]
-            if (parent := "/".join(parts)):
+            if parent := "/".join(parts):
                 found.add(parent)
     return found
 
@@ -524,9 +526,11 @@ def _read_the_skill(call, marks: tuple[str, ...], skill: str) -> str | None:
     # it, and `{"pattern": "deploy", "path": ".claude"}` carries no marker
     # any string test could find -- the only evidence that this read the
     # whole tree is which tool was called.
-    swept = _searches(call) or any(
-        glob in text for text in spellings for glob in _SWEEP_GLOBS
-    ) or any(_SWEEP_WORDS.search(text) for text in spellings)
+    swept = (
+        _searches(call)
+        or any(glob in text for text in spellings for glob in _SWEEP_GLOBS)
+        or any(_SWEEP_WORDS.search(text) for text in spellings)
+    )
     if swept and any(
         _mentions(text, ancestor)
         for text in spellings
@@ -536,9 +540,7 @@ def _read_the_skill(call, marks: tuple[str, ...], skill: str) -> str | None:
     return None
 
 
-def _inspect_room(
-    routing_engine, sample, skill: str
-) -> tuple[str | None, str | None]:
+def _inspect_room(routing_engine, sample, skill: str) -> tuple[str | None, str | None]:
     """`(the skill that fired, why the room was not what it claimed)`.
 
     One walk over the tool calls, answering both questions, because the second
@@ -712,7 +714,9 @@ def _outcomes(log, skill: str, cases: list[Case]) -> list[BehaviorOutcome]:
                 id=case_id,
                 skill=skill,
                 prompt=prompts.get(case_id, ""),
-                passed=error is None and bool(checks) and all(c["passed"] for c in checks),
+                passed=error is None
+                and bool(checks)
+                and all(c["passed"] for c in checks),
                 elapsed_s=round(getattr(sample, "total_time", None) or 0.0, 2),
                 checks=checks,
                 error=error,
@@ -736,9 +740,7 @@ def _outcomes(log, skill: str, cases: list[Case]) -> list[BehaviorOutcome]:
         else "inspect returned no sample for this case"
     )
     graded = {outcome.id for outcome in outcomes}
-    outcomes.extend(
-        _failed(skill, [c for c in cases if c.id not in graded], missing)
-    )
+    outcomes.extend(_failed(skill, [c for c in cases if c.id not in graded], missing))
     return outcomes
 
 
@@ -747,6 +749,7 @@ def _outcomes(log, skill: str, cases: list[Case]) -> list[BehaviorOutcome]:
 CALL_TOKEN = "skillgauge_call"
 
 # Which half of a staleness comparison a log is, and whose skill it is about.
+
 
 def stop_requested() -> bool:
     """Whether the deadline's graceful stage has asked the command to stop."""
@@ -797,7 +800,8 @@ def run_eval(inspect_eval, task, *, log_dir: str, **kwargs):
     if logs or not stop_requested():
         return logs
     ours = [
-        uri for uri in sorted(_log_files(log_dir) - before)
+        uri
+        for uri in sorted(_log_files(log_dir) - before)
         if (read_eval_log(uri, header_only=True).eval.metadata or {}).get(CALL_TOKEN)
         == token
     ]

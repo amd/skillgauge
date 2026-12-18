@@ -140,7 +140,11 @@ def build_comparison(
         wo = without_summary.get(key, {}).get("mean")
         wi = with_summary.get(key, {}).get("mean")
         delta = (wi - wo) if (wo is not None and wi is not None) else None
-        pct = (delta / wo * 100.0) if (delta is not None and wo not in (None, 0)) else None
+        pct = (
+            (delta / wo * 100.0)
+            if (delta is not None and wo not in (None, 0))
+            else None
+        )
         comp[key] = {
             "without_mean": wo,
             "with_mean": wi,
@@ -165,9 +169,7 @@ def print_table(skill: str, trials: int, comparison: dict[str, dict]) -> None:
             ]
         )
 
-    widths = [
-        max(len(row[i]) for row in [headers] + rows) for i in range(len(headers))
-    ]
+    widths = [max(len(row[i]) for row in [headers] + rows) for i in range(len(headers))]
     sep = "  "
 
     def render(row: list[str]) -> str:

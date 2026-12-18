@@ -160,9 +160,7 @@ def events_to_messages(events: list[dict], prompt: str) -> tuple[list, str]:
         messages.append(
             ChatMessageAssistant(
                 content="",
-                tool_calls=[
-                    ToolCall(id=call_id, function=name, arguments=parsed)
-                ],
+                tool_calls=[ToolCall(id=call_id, function=name, arguments=parsed)],
             )
         )
         if index < len(tool_results):
@@ -206,8 +204,13 @@ async def _terminate(proc) -> None:
         if os.name == "nt":
             # No process groups to signal; the tree walk is taskkill's job.
             killer = await asyncio.create_subprocess_exec(
-                "taskkill", "/F", "/T", "/PID", str(proc.pid),
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                "taskkill",
+                "/F",
+                "/T",
+                "/PID",
+                str(proc.pid),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
             )
             await killer.wait()
         else:
@@ -571,7 +574,10 @@ def harness_solver(
             events: list[dict] = []
             if stop_when_factory is None:
                 result = await sandbox_subprocess(
-                    cmd, input=stdin_text, cwd=workspace, env=env,
+                    cmd,
+                    input=stdin_text,
+                    cwd=workspace,
+                    env=env,
                 )
                 returncode, stderr = result.returncode, result.stderr or ""
                 for line in (result.stdout or "").splitlines():
@@ -585,7 +591,11 @@ def harness_solver(
             else:
                 async with _subprocess_concurrency():
                     events, stop_reason, returncode, stderr = await _stream_until(
-                        cmd, stdin_text, workspace, env, stop_when_factory(),
+                        cmd,
+                        stdin_text,
+                        workspace,
+                        env,
+                        stop_when_factory(),
                         normalize,
                     )
                 # Recorded whatever it was, including `None` for a stream that
