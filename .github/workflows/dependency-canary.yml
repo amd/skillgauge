@@ -6,13 +6,14 @@ name: dependency-canary
 
 # What `selftest` would say if nothing were pinned.
 #
-# Since ci/constraints.txt went in, every selftest job installs the committed
-# resolution, so an upstream release cannot redden a pull request. The cost is
-# that it cannot tell anyone about one either: the repo would sit on a frozen
-# set until somebody regenerated it and met the breakage then, in a diff about
-# something else. This job resolves afresh, deliberately sets none of the
-# constraint variables, and runs the same install and the same suite. Red here
-# means the newest versions no longer work -- the signal the pins hide.
+# Since ci/constraints.txt went in, every selftest job that installs the
+# project installs the committed resolution, so an upstream release cannot
+# redden a pull request on its own. The cost is that it cannot tell anyone
+# about one either: the repo would sit on a frozen set until somebody
+# regenerated it and met the breakage then, in a diff about something else.
+# This job resolves afresh, deliberately sets none of the constraint
+# variables, and runs the same install and the same suite. Red here means the
+# newest versions no longer work -- the signal the pins hide.
 #
 # Separate on purpose. A scheduled workflow is not a required check and never
 # blocks a pull request, so the one thing this cannot do is redden somebody
@@ -21,9 +22,12 @@ name: dependency-canary
 #
 # Two notes about schedules. GitHub only runs them from the default branch, so
 # an edit on a branch takes effect when it lands on `main` and not before. And
-# GitHub disables a repository's schedules after 60 days with no activity, so
-# an unexpectedly quiet repo stops being watched; `workflow_dispatch` is here
-# partly so the switch can be flipped back by hand.
+# GitHub disables a public repository's schedules after 60 days with no
+# activity, so an unexpectedly quiet repo stops being watched. Turning it back
+# on is a button in the Actions tab, or `gh workflow enable`; a disabled
+# workflow cannot be dispatched either, so `workflow_dispatch` is no way back
+# from that. It is here to ask the question on demand -- before a release,
+# say -- rather than waiting for Tuesday.
 
 on:
   schedule:
