@@ -62,8 +62,11 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      # No cache either: a cache would serve the wheels the last run downloaded
-      # and quietly answer a question about today with yesterday's packages.
+      # No cache either. Not because one would change the answer: a pip cache
+      # holds downloaded wheels and does not decide which versions pip picks,
+      # the same point the sandbox job makes in selftest.yml. It is that there
+      # is nothing here for it to save -- every new release, which is the thing
+      # this job exists to catch, is a cache miss by definition.
       - name: Install, resolving afresh
         # Deliberately no PIP_CONSTRAINT and no UV_CONSTRAINT. If you are
         # copying this step into selftest.yml, you want the constrained one.
