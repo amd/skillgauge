@@ -12,6 +12,28 @@ name: selftest
 # is where the path handling breaks. The smoke test drives the real action
 # against a throwaway repo built in the job, which is the only way to find out
 # that action.yml and the CLI still agree on their interface.
+#
+# Every job that installs the project installs from the resolution committed in
+# ci/constraints.txt, through `PIP_CONSTRAINT` and `UV_CONSTRAINT`. Without it
+# each run resolves afresh, so an upstream release lands in `main` and in every
+# open pull request at once, with nothing in the diff to explain the red: that
+# is how `agent-client-protocol` 1.0 reddened the repo. `uv tool run` reads
+# `UV_CONSTRAINT`, which is what constrains the `uvx` install that
+# bootstrap/launch.py does for the `uses: ./` jobs, so the launcher needs no
+# code change. The path is absolute because a step may run from somewhere other
+# than the checkout root; `github.workspace` is the checkout root on the
+# Windows legs too, and Windows accepts the forward slash as a separator.
+#
+# Set on the jobs that resolve project dependencies rather than on the whole
+# workflow, so the lint job's third-party action keeps resolving its own
+# download the way it always has.
+#
+# The constraints do not pin `ruff`, which is not a project dependency and
+# arrives through its action, so that job pins its version itself.
+#
+# dependency-canary.yml runs the same unit install on a schedule *without*
+# these, so the drift the pins hide is still reported -- just not on a pull
+# request.
 
 on:
   push:
@@ -44,11 +66,22 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/ruff-action@v3
         with:
+          # Pinned for the same reason the dependencies are: unpinned, the
+          # action takes the newest ruff, and a release that adds a check or
+          # changes one reddens `main` and every open pull request at once.
+          # Bump it deliberately, the way a dependency gets bumped.
+          version: "0.17.8"
           args: check --select F401,F841 skillgauge tests tools
 
   unit:
     name: Unit tests (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    # Install from the committed resolution; see the note at the top of this
+    # file. One file serves the whole matrix: it is compiled `--universal`
+    # against the 3.11 floor, so it carries the markers every leg needs.
+    env:
+      PIP_CONSTRAINT: ${{ github.workspace }}/ci/constraints.txt
+      UV_CONSTRAINT: ${{ github.workspace }}/ci/constraints.txt
     strategy:
       fail-fast: false
       matrix:
@@ -85,6 +118,13 @@ jobs:
     # dependency, and the weight is the thing being defended.
     name: Default install stays light
     runs-on: ubuntu-latest
+    # Install from the committed resolution; see the note at the top of this
+    # file. The file carries the eval stack too, but a constraint only caps a
+    # version, it never installs anything, so the default install stays as
+    # light as this job is here to prove.
+    env:
+      PIP_CONSTRAINT: ${{ github.workspace }}/ci/constraints.txt
+      UV_CONSTRAINT: ${{ github.workspace }}/ci/constraints.txt
     steps:
       - uses: actions/checkout@v4
 
@@ -168,6 +208,11 @@ jobs:
   sandbox:
     name: Sandbox machinery (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # Install from the committed resolution; see the note at the top of this
+    # file.
+    env:
+      PIP_CONSTRAINT: ${{ github.workspace }}/ci/constraints.txt
+      UV_CONSTRAINT: ${{ github.workspace }}/ci/constraints.txt
     strategy:
       fail-fast: false
       matrix:
@@ -184,10 +229,16 @@ jobs:
         with:
           python-version: "3.12"
           # inspect-ai pulls in the order of eighty packages, so the download
-          # is most of this step. Keyed on pyproject, which is where the extra
-          # is declared and the only thing that changes what gets installed.
+          # is most of this step. A cache of downloaded wheels and nothing
+          # more: it makes the install quicker, it does not decide which
+          # versions the install picks. ci/constraints.txt does that, and did
+          # not exist while this job read as though the key protected it.
           cache: pip
-          cache-dependency-path: pyproject.toml
+          # Keyed on both files that change what gets downloaded: pyproject
+          # declares the extra, the constraints file fixes the versions.
+          cache-dependency-path: |
+            pyproject.toml
+            ci/constraints.txt
 
       - name: Install with the inspect extra
         run: python -m pip install --upgrade pip && python -m pip install ".[inspect]"
@@ -283,6 +334,12 @@ jobs:
   action:
     name: Action against a throwaway repo
     runs-on: ubuntu-latest
+    # The `uses: ./` steps below install through bootstrap/launch.py, which
+    # shells out to `uvx`; `UV_CONSTRAINT` is what reaches that install. See
+    # the note at the top of this file.
+    env:
+      PIP_CONSTRAINT: ${{ github.workspace }}/ci/constraints.txt
+      UV_CONSTRAINT: ${{ github.workspace }}/ci/constraints.txt
     steps:
       - uses: actions/checkout@v4
 
