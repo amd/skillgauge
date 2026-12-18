@@ -137,15 +137,19 @@ def expectations(complete=None):
                 for statement in meta.get(key, []):
                     try:
                         ok, reason = await judge.grade(
-                            statement, state,
-                            must_happen=must_happen, complete=complete,
+                            statement,
+                            state,
+                            must_happen=must_happen,
+                            complete=complete,
                         )
                     except judge.Ungradable as exc:
                         # The polarity is why this cannot be left as a False.
                         # On `must_happen=False` a False asserts the forbidden
                         # thing *happened*, so a grader that never answered
                         # would be reported as the agent having done it.
-                        checks.append(_check(kind, statement, False, str(exc), graded=False))
+                        checks.append(
+                            _check(kind, statement, False, str(exc), graded=False)
+                        )
                         continue
                     checks.append(_check(kind, statement, ok, reason))
 

@@ -31,7 +31,10 @@ class EnvVarRename(unittest.TestCase):
 
     def requested(self, env: dict[str, str]) -> tuple[str | None, str]:
         stderr = io.StringIO()
-        with mock.patch.dict(os.environ, env, clear=False), contextlib.redirect_stderr(stderr):
+        with (
+            mock.patch.dict(os.environ, env, clear=False),
+            contextlib.redirect_stderr(stderr),
+        ):
             for name in ("SKILLGAUGE_SANDBOX", "SKILLSCOPE_SANDBOX"):
                 if name not in env:
                     os.environ.pop(name, None)
@@ -52,13 +55,17 @@ class EnvVarRename(unittest.TestCase):
     def test_an_empty_new_spelling_is_a_choice_not_a_gap(self) -> None:
         # The workflows pass every input through, empty when the caller left
         # it unset; that must mean the default, not "go and read the old one".
-        asked, _ = self.requested({"SKILLGAUGE_SANDBOX": "", "SKILLSCOPE_SANDBOX": "podman"})
+        asked, _ = self.requested(
+            {"SKILLGAUGE_SANDBOX": "", "SKILLSCOPE_SANDBOX": "podman"}
+        )
         self.assertIsNone(asked)
 
     def test_the_notice_is_printed_once_per_variable(self) -> None:
         stderr = io.StringIO()
-        with mock.patch.dict(os.environ, {"SKILLSCOPE_REPO": "fixture"}), \
-                contextlib.redirect_stderr(stderr):
+        with (
+            mock.patch.dict(os.environ, {"SKILLSCOPE_REPO": "fixture"}),
+            contextlib.redirect_stderr(stderr),
+        ):
             os.environ.pop("SKILLGAUGE_REPO", None)
             for _ in range(3):
                 self.assertEqual(envvars.get("SKILLGAUGE_REPO"), "fixture")
@@ -83,8 +90,11 @@ class EveryReaderHonoursTheOldSpelling(unittest.TestCase):
     """
 
     OLD = (
-        "SKILLSCOPE_HARNESS", "SKILLSCOPE_ENGINE", "SKILLSCOPE_REPO",
-        "SKILLSCOPE_SKILLS", "SKILLSCOPE_MODEL_PRICING",
+        "SKILLSCOPE_HARNESS",
+        "SKILLSCOPE_ENGINE",
+        "SKILLSCOPE_REPO",
+        "SKILLSCOPE_SKILLS",
+        "SKILLSCOPE_MODEL_PRICING",
     )
 
     def setUp(self) -> None:
@@ -95,7 +105,7 @@ class EveryReaderHonoursTheOldSpelling(unittest.TestCase):
         self.addCleanup(patcher.stop)
         for old in self.OLD:
             os.environ.pop(old, None)
-            os.environ.pop(envvars.PREFIX + old[len(envvars.OLD_PREFIX):], None)
+            os.environ.pop(envvars.PREFIX + old[len(envvars.OLD_PREFIX) :], None)
         quiet = contextlib.redirect_stderr(io.StringIO())
         quiet.__enter__()
         self.addCleanup(quiet.__exit__, None, None, None)

@@ -172,7 +172,9 @@ def main() -> int:
     # last line of output is that answer. A command that prints a report leaves
     # a harmless last line here and is read from the step summary instead.
     _emit("stdout", captured[-1] if captured else "")
-    _summarize(f"<sub>skillgauge <code>{command}</code> ran at <code>{version}</code>.</sub>")
+    _summarize(
+        f"<sub>skillgauge <code>{command}</code> ran at <code>{version}</code>.</sub>"
+    )
     return code
 
 

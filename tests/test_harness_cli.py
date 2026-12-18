@@ -121,9 +121,16 @@ class _Copilot(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         for variable in (
-            "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "COPILOT_GITHUB_TOKEN",
-            "GITHUB_TOKEN", "CI", "GITHUB_ACTIONS", "SKILLGAUGE_HARNESS",
-            "SKILLGAUGE_ENGINE", "SKILLSCOPE_HARNESS", "SKILLSCOPE_ENGINE",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "COPILOT_GITHUB_TOKEN",
+            "GITHUB_TOKEN",
+            "CI",
+            "GITHUB_ACTIONS",
+            "SKILLGAUGE_HARNESS",
+            "SKILLGAUGE_ENGINE",
+            "SKILLSCOPE_HARNESS",
+            "SKILLSCOPE_ENGINE",
         ):
             os.environ.pop(variable, None)
         usage.reset()
@@ -187,7 +194,9 @@ class TestARoutingRunOnCopilot(_Copilot):
 
     def test_the_cli_is_started_the_way_the_harness_says(self) -> None:
         self.run_routing("--harness", "copilot")
-        cases = [s for s in self.starts() if s["prompt"] != "Reply with the single word: ok"]
+        cases = [
+            s for s in self.starts() if s["prompt"] != "Reply with the single word: ok"
+        ]
         self.assertEqual(len(cases), 2)
         for start in cases:
             argv = start["argv"]
@@ -205,11 +214,15 @@ class TestARoutingRunOnCopilot(_Copilot):
         self.run_routing("--harness", "copilot")
         first = self.starts()[0]
         self.assertEqual(first["prompt"], "Reply with the single word: ok")
-        self.assertEqual(first["argv"][first["argv"].index("--model") + 1], "claude-sonnet-5.5")
+        self.assertEqual(
+            first["argv"][first["argv"].index("--model") + 1], "claude-sonnet-5.5"
+        )
 
     def test_skipping_the_preflight_skips_only_the_preflight(self) -> None:
         self.run_routing("--harness", "copilot", "--skip-preflight")
-        self.assertNotIn("Reply with the single word: ok", [s["prompt"] for s in self.starts()])
+        self.assertNotIn(
+            "Reply with the single word: ok", [s["prompt"] for s in self.starts()]
+        )
 
     def test_an_alias_is_understood_in_its_own_names(self) -> None:
         self.run_routing("--harness", "copilot", "--model", "haiku", "--skip-preflight")
@@ -219,7 +232,9 @@ class TestARoutingRunOnCopilot(_Copilot):
 
     def test_ci_holds_the_run_to_the_pinned_model(self) -> None:
         with mock.patch.dict(os.environ, {"CI": "true"}):
-            self.run_routing("--harness", "copilot", "--model", "opus", "--skip-preflight")
+            self.run_routing(
+                "--harness", "copilot", "--model", "opus", "--skip-preflight"
+            )
         argv = self.starts()[0]["argv"]
         self.assertEqual(argv[argv.index("--model") + 1], "claude-sonnet-5.5")
         self.assertEqual(self.meta()["model"], "claude-sonnet-5.5")
@@ -245,7 +260,9 @@ class TestARoutingRunOnCopilot(_Copilot):
         self.assertEqual(self.meta()["harness"], "copilot")
 
     def test_a_dollar_cap_that_cannot_bind_is_reported_as_such(self) -> None:
-        self.run_routing("--harness", "copilot", "--max-budget-usd", "2", "--skip-preflight")
+        self.run_routing(
+            "--harness", "copilot", "--max-budget-usd", "2", "--skip-preflight"
+        )
         meta = self.meta()
         self.assertEqual(meta["max_budget_usd"], 2.0)
         self.assertFalse(meta["max_budget_can_bind"])
@@ -277,7 +294,9 @@ class TestTheAdviceForAContaminatedRoom(unittest.TestCase):
     def test_claude_code_names_its_variable(self) -> None:
         self.assertIn("ANTHROPIC_API_KEY", self.advice("claude-code"))
 
-    def test_another_harness_names_every_variable_it_can_authenticate_from(self) -> None:
+    def test_another_harness_names_every_variable_it_can_authenticate_from(
+        self,
+    ) -> None:
         advice = self.advice("copilot")
         for variable in harness.get("copilot").credentials:
             self.assertIn(variable, advice)
@@ -306,7 +325,10 @@ class TestTheAdviceForAContaminatedRoom(unittest.TestCase):
 
 class TestWhatIsRefusedBeforeAnythingRuns(_Copilot):
     def refused(self, *argv: str) -> str:
-        with self.assertRaises(SystemExit) as raised, contextlib.redirect_stdout(io.StringIO()):
+        with (
+            self.assertRaises(SystemExit) as raised,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
             self.run_routing(*argv)
         self.assertEqual(self.starts(), [], "the CLI was started before the refusal")
         return str(raised.exception)
@@ -326,7 +348,9 @@ class TestWhatIsRefusedBeforeAnythingRuns(_Copilot):
         self.assertIn("copilot", message)
 
     def test_an_older_engine_name_that_contradicts_the_harness(self) -> None:
-        message = self.refused("--harness", "copilot", "--engine", "claude-code-no-sandbox")
+        message = self.refused(
+            "--harness", "copilot", "--engine", "claude-code-no-sandbox"
+        )
         self.assertIn("contradicts", message)
         self.assertIn("--engine host", message)
 
@@ -334,22 +358,31 @@ class TestWhatIsRefusedBeforeAnythingRuns(_Copilot):
         message = self.refused("--harness", "copilot", "--engine", "sandbox")
         self.assertIn("no sandboxed leg", message)
 
-    def test_a_sandboxed_run_of_such_a_harness_is_refused_below_the_cli_too(self) -> None:
+    def test_a_sandboxed_run_of_such_a_harness_is_refused_below_the_cli_too(
+        self,
+    ) -> None:
         # `routing.run` is a public entry point; `cli.resolve_leg` is not the
         # only thing standing between a caller and the Claude Code container.
         from skillgauge.engine import routing
 
         with self.assertRaises(SystemExit) as raised:
             routing.run(
-                [], {"a-skill": Path(".")}, "claude-sonnet-5.5", "low",
-                engine="claude-code", harness=harness.get("copilot"),
+                [],
+                {"a-skill": Path(".")},
+                "claude-sonnet-5.5",
+                "low",
+                engine="claude-code",
+                harness=harness.get("copilot"),
             )
         self.assertIn("no sandboxed routing leg", str(raised.exception))
         self.assertEqual(self.starts(), [])
 
     def test_a_preflight_that_fails_says_why(self) -> None:
-        with mock.patch.object(harness.get("copilot"), "preflight",
-                               lambda model, timeout=60.0: (False, "Bad credentials")):
+        with mock.patch.object(
+            harness.get("copilot"),
+            "preflight",
+            lambda model, timeout=60.0: (False, "Bad credentials"),
+        ):
             message = self.refused("--harness", "copilot")
         self.assertIn("copilot not reachable", message)
         self.assertIn("Bad credentials", message)
@@ -374,7 +407,9 @@ class TestTheRoomOnCopilot(_Copilot):
         self.assertEqual(len(rooms), 2)
         self.assertTrue(all(room["home"] for room in rooms))
 
-    def test_the_warnings_do_not_send_a_copilot_reader_to_claude_codes_folders(self) -> None:
+    def test_the_warnings_do_not_send_a_copilot_reader_to_claude_codes_folders(
+        self,
+    ) -> None:
         listed = json.dumps([{"name": "a-stray-skill", "source": "personal"}])
         with mock.patch.dict(os.environ, {"STUB_SKILLS": listed}):
             self.run_routing("--harness", "copilot", "--skip-preflight")
@@ -427,12 +462,16 @@ class TestTheRoomOnCopilot(_Copilot):
             inside.append(bool(held))
             return real(workspace, env)
 
-        with mock.patch.object(no_sandbox, "_subprocess_concurrency", limiter), \
-                mock.patch.object(subject, "room", watching):
+        with (
+            mock.patch.object(no_sandbox, "_subprocess_concurrency", limiter),
+            mock.patch.object(subject, "room", watching),
+        ):
             self.run_routing("--harness", "copilot", "--skip-preflight")
         self.assertEqual(inside, [True, True])
 
-    def test_a_name_the_cli_spells_in_another_case_is_still_the_staged_skill(self) -> None:
+    def test_a_name_the_cli_spells_in_another_case_is_still_the_staged_skill(
+        self,
+    ) -> None:
         listed = json.dumps([{"name": SKILL.upper(), "source": "project"}])
         with mock.patch.dict(os.environ, {"STUB_SKILLS": listed}):
             self.run_routing("--harness", "copilot", "--skip-preflight")
@@ -448,10 +487,12 @@ class TestTheRoomOnCopilot(_Copilot):
         self.assertNotIn("room was not verified", self.markdown())
 
     def test_a_skill_nobody_staged_is_named_as_an_extra(self) -> None:
-        listed = json.dumps([
-            {"name": SKILL, "source": "project"},
-            {"name": "a-stray-skill", "source": "personal"},
-        ])
+        listed = json.dumps(
+            [
+                {"name": SKILL, "source": "project"},
+                {"name": "a-stray-skill", "source": "personal"},
+            ]
+        )
         with mock.patch.dict(os.environ, {"STUB_SKILLS": listed}):
             self.run_routing("--harness", "copilot", "--skip-preflight")
         self.assertEqual(self.cases()[0]["extra_skills"], ["a-stray-skill"])
@@ -510,9 +551,16 @@ class TestABehavioralRunOnCopilot(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         for variable in (
-            "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "COPILOT_GITHUB_TOKEN",
-            "GITHUB_TOKEN", "CI", "GITHUB_ACTIONS", "SKILLGAUGE_HARNESS", "SKILLGAUGE_ENGINE",
-            "SKILLSCOPE_HARNESS", "SKILLSCOPE_ENGINE",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "COPILOT_GITHUB_TOKEN",
+            "GITHUB_TOKEN",
+            "CI",
+            "GITHUB_ACTIONS",
+            "SKILLGAUGE_HARNESS",
+            "SKILLGAUGE_ENGINE",
+            "SKILLSCOPE_HARNESS",
+            "SKILLSCOPE_ENGINE",
         ):
             os.environ.pop(variable, None)
         usage.reset()
@@ -520,8 +568,15 @@ class TestABehavioralRunOnCopilot(unittest.TestCase):
 
     def run_behavioral(self, *argv: str) -> int:
         args = cli.build_parser().parse_args(
-            ["behavioral", "--harness", "copilot", "--output", str(self.report),
-             "--skip-preflight", *argv]
+            [
+                "behavioral",
+                "--harness",
+                "copilot",
+                "--output",
+                str(self.report),
+                "--skip-preflight",
+                *argv,
+            ]
         )
         with contextlib.redirect_stdout(io.StringIO()):
             return cli.cmd_behavioral(args)
@@ -536,12 +591,17 @@ class TestABehavioralRunOnCopilot(unittest.TestCase):
     def checks(self) -> dict[str, dict]:
         report = json.loads(self.report.read_text(encoding="utf-8"))
         [case] = report["cases"]
-        return {check["kind"] + ":" + check["expectation"]: check for check in case["checks"]}
+        return {
+            check["kind"] + ":" + check["expectation"]: check
+            for check in case["checks"]
+        }
 
     def test_it_runs_and_passes_with_no_anthropic_credential(self) -> None:
         self.assertEqual(self.run_behavioral(), 0)
         totals = json.loads(self.report.read_text(encoding="utf-8"))["totals"]
-        self.assertEqual((totals["cases"], totals["passed"], totals["errors"]), (1, 1, 0))
+        self.assertEqual(
+            (totals["cases"], totals["passed"], totals["errors"]), (1, 1, 0)
+        )
 
     def test_each_judge_question_is_counted_against_the_subprocess_limit(self) -> None:
         # The same limiter the agent's own process is under. A regression that took the
@@ -566,7 +626,10 @@ class TestABehavioralRunOnCopilot(unittest.TestCase):
             inside.append(bool(held))
             return real(prompt, model, *args, **kwargs)
 
-        with mock.patch.object(no_sandbox, "_subprocess_concurrency", limiter),                 mock.patch.object(subject, "complete", watching):
+        with (
+            mock.patch.object(no_sandbox, "_subprocess_concurrency", limiter),
+            mock.patch.object(subject, "complete", watching),
+        ):
             self.assertEqual(self.run_behavioral(), 0)
         self.assertTrue(inside, "no judge question was asked")
         self.assertTrue(all(inside), inside)
@@ -618,13 +681,21 @@ class TestABehavioralRunOnCopilot(unittest.TestCase):
         self.assertEqual(len(running), 1)
         for start in judging:
             self.assertNotIn("--allow-all", start["argv"])
-            self.assertTrue([a for a in start["argv"] if a.startswith("--available-tools=")])
-            self.assertEqual(start["argv"][start["argv"].index("--model") + 1], "claude-sonnet-5.5")
+            self.assertTrue(
+                [a for a in start["argv"] if a.startswith("--available-tools=")]
+            )
+            self.assertEqual(
+                start["argv"][start["argv"].index("--model") + 1], "claude-sonnet-5.5"
+            )
         self.assertIn("--allow-all", running[0]["argv"])
 
     def test_the_judge_is_shown_what_the_agent_did(self) -> None:
         self.run_behavioral()
-        question = next(s["prompt"] for s in self.starts() if s["prompt"].startswith("You are grading"))
+        question = next(
+            s["prompt"]
+            for s in self.starts()
+            if s["prompt"].startswith("You are grading")
+        )
         self.assertIn("REQUIREMENT", question)
         # The denied shell call in the recording is evidence of what it tried.
         self.assertIn("rocm --version", question)
@@ -634,14 +705,21 @@ class TestABehavioralRunOnCopilot(unittest.TestCase):
         with mock.patch.dict(os.environ, {"STUB_VERDICT": verdict}):
             code = self.run_behavioral()
         self.assertEqual(code, 1)
-        self.assertIn("judge: it did not", {c["detail"] for c in self.checks().values()})
+        self.assertIn(
+            "judge: it did not", {c["detail"] for c in self.checks().values()}
+        )
 
     def test_a_judge_that_fails_is_reported_against_the_expectation(self) -> None:
         with mock.patch.dict(os.environ, {"STUB_JUDGE_FAIL": "Error: Bad credentials"}):
             code = self.run_behavioral()
         self.assertEqual(code, 1)
         details = [c["detail"] for c in self.checks().values()]
-        self.assertTrue(any(d.startswith("judge failed:") and "Bad credentials" in d for d in details))
+        self.assertTrue(
+            any(
+                d.startswith("judge failed:") and "Bad credentials" in d
+                for d in details
+            )
+        )
         # The deterministic expectation is still graded: one judge failing does
         # not end the case.
         self.assertTrue(self.checks()["logs_contain:rocm --version"]["passed"])
@@ -658,7 +736,10 @@ class TestResolvingTheLeg(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         for variable in (
-            "SKILLGAUGE_HARNESS", "SKILLGAUGE_ENGINE", "SKILLSCOPE_HARNESS", "SKILLSCOPE_ENGINE",
+            "SKILLGAUGE_HARNESS",
+            "SKILLGAUGE_ENGINE",
+            "SKILLSCOPE_HARNESS",
+            "SKILLSCOPE_ENGINE",
         ):
             os.environ.pop(variable, None)
 
@@ -667,10 +748,14 @@ class TestResolvingTheLeg(unittest.TestCase):
         return leg, subject.name
 
     def test_nothing_said_is_claude_code_on_the_host(self) -> None:
-        self.assertEqual(self.leg(None, None), ("claude-code-no-sandbox", "claude-code"))
+        self.assertEqual(
+            self.leg(None, None), ("claude-code-no-sandbox", "claude-code")
+        )
 
     def test_the_neutral_engine_names(self) -> None:
-        self.assertEqual(self.leg("host", None), ("claude-code-no-sandbox", "claude-code"))
+        self.assertEqual(
+            self.leg("host", None), ("claude-code-no-sandbox", "claude-code")
+        )
         self.assertEqual(self.leg("sandbox", None), ("claude-code", "claude-code"))
 
     def test_the_older_engine_names_keep_meaning_claude_code(self) -> None:
@@ -681,8 +766,12 @@ class TestResolvingTheLeg(unittest.TestCase):
         )
 
     def test_another_harness_defaults_to_the_host(self) -> None:
-        self.assertEqual(self.leg(None, "copilot"), ("claude-code-no-sandbox", "copilot"))
-        self.assertEqual(self.leg("host", "copilot"), ("claude-code-no-sandbox", "copilot"))
+        self.assertEqual(
+            self.leg(None, "copilot"), ("claude-code-no-sandbox", "copilot")
+        )
+        self.assertEqual(
+            self.leg("host", "copilot"), ("claude-code-no-sandbox", "copilot")
+        )
 
     def test_the_environment_supplies_what_the_command_line_did_not(self) -> None:
         os.environ["SKILLGAUGE_HARNESS"] = "copilot"
@@ -699,16 +788,25 @@ class TestResolvingTheLeg(unittest.TestCase):
 
     def test_claude_code_is_reported_in_the_names_it_always_was(self) -> None:
         args = cli.build_parser().parse_args(["routing", "--engine", "host"])
-        args.engine, args.harness = cli.resolve_leg(args.engine, args.harness)[0], "claude-code"
+        args.engine, args.harness = (
+            cli.resolve_leg(args.engine, args.harness)[0],
+            "claude-code",
+        )
         with mock.patch("shutil.which", lambda _: None):
             self.assertEqual(
                 cli._leg_meta(args),
-                {"engine": "claude-code-no-sandbox", "harness": "claude-code",
-                 "harness_version": None},
+                {
+                    "engine": "claude-code-no-sandbox",
+                    "harness": "claude-code",
+                    "harness_version": None,
+                },
             )
 
     def test_the_model_default_is_the_harnesses_own(self) -> None:
-        for name, expected in (("claude-code", "opus"), ("copilot", "claude-sonnet-5.5")):
+        for name, expected in (
+            ("claude-code", "opus"),
+            ("copilot", "claude-sonnet-5.5"),
+        ):
             with self.subTest(harness=name):
                 self.assertEqual(harness.get(name).resolve_model(None), expected)
 

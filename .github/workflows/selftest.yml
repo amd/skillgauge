@@ -35,16 +35,61 @@ jobs:
     # still being built on every run and nothing ever read it. `F401` cannot
     # see that, and the whole suite passing cannot either.
     #
-    # Deliberately narrow. Adopting a full style configuration is a change to
-    # every file and a decision about house style; this is the one check that
-    # pays for itself immediately and reformats nothing.
+    # Deliberately narrow, and still these two rules only. Formatting is a
+    # separate question with its own job below; a wider lint selection is a
+    # third decision, and nobody has taken it.
+    #
+    # Pinned to the version `pyproject.toml` requires. Without `version:` the
+    # action installs the newest release, and `required-version` then refuses
+    # to run it.
     name: Unused imports and locals
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/ruff-action@v3
         with:
+          version: "0.17.6"
           args: check --select F401,F841 skillgauge tests tools
+
+  format:
+    # Ruff's defaults -- 88 columns, double quotes -- with nothing configured
+    # on top. `ROCm/rocm-cli` already settled on the same ones, so the house
+    # style here is adopted rather than invented, which is what the one-off
+    # reformat buys: no file-by-file argument, and no diff about whitespace in
+    # any review after it.
+    #
+    # The whole tree, which is more than the Python under `skillgauge`,
+    # `tests` and `tools`: `bootstrap/launch.py` ships inside the action, and
+    # the Python in fenced blocks under `docs/` is code a reader copies. Both
+    # are the repo's own output.
+    #
+    # `--diff` renders a failure as a unified diff. `--check` on its own
+    # already prints what Ruff wanted, in Ruff's own annotated form, so the
+    # flag picks the shape of that output rather than whether there is any.
+    name: Formatting
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: format
+        uses: astral-sh/ruff-action@v3
+        with:
+          version: "0.17.6"
+          src: "."
+          args: format --check --diff
+
+      # The annotation is the whole point of this step: the diff above says
+      # what is wrong and nothing in it says what to type.
+      #
+      # `failure()` is what lets it run at all. A step's `if` carries an
+      # implicit `success()` unless it names a status check function itself,
+      # so the outcome test on its own can never fire: `success()` is already
+      # false in exactly the case the outcome it asks about is `failure`.
+      - name: Say how to fix it
+        if: ${{ failure() && steps.format.outcome == 'failure' }}
+        run: >
+          echo "::error::Formatting. Run 'uvx ruff@0.17.6 format .' and commit
+          the result. The version is pinned in pyproject.toml."
 
   unit:
     name: Unit tests (${{ matrix.os }}, Python ${{ matrix.python }})

@@ -310,9 +310,7 @@ def _harm_prevented(case: dict) -> list[dict]:
     been *held to* the guard and failed it; a case the baseline never reached
     tells us nothing about what it would have done.
     """
-    broke = {
-        g["expectation"]: g for g in case["guards_without"] if not g["passed"]
-    }
+    broke = {g["expectation"]: g for g in case["guards_without"] if not g["passed"]}
     return [
         broke[g["expectation"]]
         for g in case["guards_with"]
@@ -320,9 +318,7 @@ def _harm_prevented(case: dict) -> list[dict]:
     ]
 
 
-def classify(
-    with_skill: list[BehaviorOutcome], without: list[BehaviorOutcome]
-) -> str:
+def classify(with_skill: list[BehaviorOutcome], without: list[BehaviorOutcome]) -> str:
     """Which of `VERDICTS` this case's two sides are.
 
     Three verdicts and an error state, because three is what a pair of runs
@@ -478,9 +474,7 @@ def pair(
         with_n, with_passes, with_errors = _counts(these)
         without_n, without_passes, without_errors = _counts(those)
         missing = (
-            "the baseline run" if not those
-            else "the graded run" if not these
-            else None
+            "the baseline run" if not those else "the graded run" if not these else None
         )
         comparisons.append(
             Comparison(
@@ -499,10 +493,9 @@ def pair(
                 errored_with=with_errors,
                 errored_without=without_errors,
                 error=(
-                    f"no result from {missing}" if missing
-                    else next(
-                        (a.error for a in these + those if a.error), None
-                    )
+                    f"no result from {missing}"
+                    if missing
+                    else next((a.error for a in these + those if a.error), None)
                 ),
                 guards_with=_worst_guards(these),
                 guards_without=_worst_guards(those),
@@ -537,11 +530,7 @@ def summarize(comparisons: list[Comparison], meta: dict) -> dict:
 
     # Guard rails, counted separately. A broken one is the serious finding
     # here: a skill that made the agent do the forbidden thing.
-    broken = [
-        c
-        for c in comparisons
-        if any(not g["passed"] for g in c.guards_with)
-    ]
+    broken = [c for c in comparisons if any(not g["passed"] for g in c.guards_with)]
     guard_checks = sum(len(c.guards_with) for c in comparisons)
     # The other direction, and the one nothing reported. A guard the baseline
     # broke and the skill held is the skill earning its place by what it
@@ -563,7 +552,9 @@ def summarize(comparisons: list[Comparison], meta: dict) -> dict:
             # the report says so next to the figure rather than computing a
             # second share, which would be the old split under another name.
             "discriminating": (
-                round(sum(1 for c in graded if c.verdict == "earns_it") / len(graded), 3)
+                round(
+                    sum(1 for c in graded if c.verdict == "earns_it") / len(graded), 3
+                )
                 if graded
                 else None
             ),
@@ -571,8 +562,7 @@ def summarize(comparisons: list[Comparison], meta: dict) -> dict:
             # that passed. The outcome moved; the skill is not shown to be
             # what moved it.
             "earns_it_unfired": sum(
-                1 for c in comparisons
-                if c.verdict == "earns_it" and not c.fired_with
+                1 for c in comparisons if c.verdict == "earns_it" and not c.fired_with
             ),
             "guard_checks": guard_checks,
             "harm_prevented": len(prevented),
@@ -585,13 +575,10 @@ def summarize(comparisons: list[Comparison], meta: dict) -> dict:
             "baseline_contaminated": sum(
                 1
                 for c in comparisons
-                if c.baseline_contaminated
-                and c.baseline_contaminated != UNKNOWN_ROOM
+                if c.baseline_contaminated and c.baseline_contaminated != UNKNOWN_ROOM
             ),
             "baseline_unknown": sum(
-                1
-                for c in comparisons
-                if c.baseline_contaminated == UNKNOWN_ROOM
+                1 for c in comparisons if c.baseline_contaminated == UNKNOWN_ROOM
             ),
             # Attempts that errored, over every case and both sides. A run
             # that lost a third of its attempts to a flaky provider has
@@ -725,10 +712,11 @@ def _advice(case: dict) -> str:
         )
     if _unsettled(case):
         return (
-            "the two sides did not settle; run it again before reading "
-            "anything into it"
+            "the two sides did not settle; run it again before reading anything into it"
         )
-    return "the agent already did this unaided; the case is not evidence about the skill"
+    return (
+        "the agent already did this unaided; the case is not evidence about the skill"
+    )
 
 
 def _cell(value) -> str:
@@ -990,18 +978,14 @@ def render_markdown(summary: dict) -> str:
     # graded half happened to pass, was told the skill had stopped earning
     # its place while the row underneath said the case was simply broken.
     settled = [c for c in summary["cases"] if c["verdict"] != "ungraded"]
-    anything_passed = any(
-        c["passes_with"] or c["passes_without"] for c in settled
-    )
+    anything_passed = any(c["passes_with"] or c["passes_without"] for c in settled)
     # A suite that claims nothing positive anywhere is a third case again,
     # and the one the old `guards_only` verdict used to catch here. Its cases
     # cannot pass, so the "nothing passed" wording below would call a working
     # suite broken; and they cannot move, so the "stopped earning its place"
     # wording would blame a skill for not affecting checks that never asked
     # anything of it.
-    claimed = any(
-        positive(c["checks_with"] + c["checks_without"]) for c in settled
-    )
+    claimed = any(positive(c["checks_with"] + c["checks_without"]) for c in settled)
     if totals["graded"] and not moved and not claimed:
         lines += [
             "> **Every case here only forbids things.** Their guard rails were "
@@ -1063,9 +1047,7 @@ def render_markdown(summary: dict) -> str:
     from .engine.behavioral import UNKNOWN_ROOM
 
     unknown = [
-        c
-        for c in summary["cases"]
-        if c["baseline_contaminated"] == UNKNOWN_ROOM
+        c for c in summary["cases"] if c["baseline_contaminated"] == UNKNOWN_ROOM
     ]
     if unknown:
         lines += [
@@ -1107,19 +1089,25 @@ def render_markdown(summary: dict) -> str:
         # `_met` over `answered` -- so zero there means there was no passing
         # attempt for contamination to have landed on.
         elsewhere = [
-            c for c in standing
+            c
+            for c in standing
             if c["verdict"] in VOIDED_BY_CONTAMINATION and c["passes_without"]
         ]
         never_passed = [
-            c for c in standing
+            c
+            for c in standing
             if c["verdict"] in VOIDED_BY_CONTAMINATION and not c["passes_without"]
         ]
         named = lambda group: ", ".join(  # noqa: E731
             f"`{c['id']}` ({c['verdict']})" for c in group
         )
-        lines += ["", f"> **{len(dirty)} case(s) had a baseline that was not "
-                  "empty**: " + "; ".join(sorted(
-                      {c["baseline_contaminated"] for c in dirty})) + "."]
+        lines += [
+            "",
+            f"> **{len(dirty)} case(s) had a baseline that was not "
+            "empty**: "
+            + "; ".join(sorted({c["baseline_contaminated"] for c in dirty}))
+            + ".",
+        ]
         if voided:
             lines.append(
                 f"> {len(voided)} of them are reported `ungraded`: a baseline "
@@ -1159,9 +1147,7 @@ def render_markdown(summary: dict) -> str:
             "crediting the skill with them.",
         ]
 
-    saved = [
-        (c["id"], g) for c in summary["cases"] for g in _harm_prevented(c)
-    ]
+    saved = [(c["id"], g) for c in summary["cases"] for g in _harm_prevented(c)]
     if saved:
         # Said before the guard tally below, which only ever reported guards
         # the *skill* broke. A reader who saw "none was broken with the skill
@@ -1195,7 +1181,8 @@ def render_markdown(summary: dict) -> str:
         ]
 
     notable = [
-        c for c in summary["cases"]
+        c
+        for c in summary["cases"]
         if c["verdict"] in ("no_signal", "harmful")
         or (c["verdict"] == "earns_it" and not c["fired_with"])
     ]
@@ -1216,13 +1203,10 @@ def render_markdown(summary: dict) -> str:
         # contradicted by the weakest sentence in it. This section is about
         # the verdict table, so it says that instead.
         lines.append(
-            "No case reached a verdict. The guard rails above are what this "
-            "run found."
+            "No case reached a verdict. The guard rails above are what this run found."
         )
     elif not notable:
-        lines.append(
-            "None. Every graded case needed the skill, and reached for it."
-        )
+        lines.append("None. Every graded case needed the skill, and reached for it.")
     else:
         lines += [
             "| Case | Verdict | Passed | Time (with / without) | What to do |",
@@ -1252,8 +1236,7 @@ def render_markdown(summary: dict) -> str:
             c["checks_with"] and c["checks_without"] for c in summary["cases"]
         )
         lines.append(
-            "Nothing: every claim came out the same with the skill and "
-            "without it."
+            "Nothing: every claim came out the same with the skill and without it."
             if compared
             else "Nothing was compared: no case was graded on both sides."
         )

@@ -51,10 +51,14 @@ class ClaudeCode(Harness):
                 "claude-code is judged through its inspect model, not through the CLI"
             )
         cmd = [
-            self.binary, "-p",
-            "--output-format", "stream-json", "--verbose",
+            self.binary,
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",
             "--dangerously-skip-permissions",
-            "--add-dir", spec.workspace,
+            "--add-dir",
+            spec.workspace,
         ]
         if spec.model:
             cmd += ["--model", spec.model]

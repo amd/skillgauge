@@ -46,5 +46,11 @@ register(ClaudeCode())
 register(Copilot())
 
 __all__ = [
-    "DEFAULT", "CompletionError", "Harness", "RunSpec", "get", "names", "register",
+    "DEFAULT",
+    "CompletionError",
+    "Harness",
+    "RunSpec",
+    "get",
+    "names",
+    "register",
 ]
