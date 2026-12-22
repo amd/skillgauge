@@ -81,6 +81,25 @@ from . import behavioral, convert, models, no_sandbox, sandbox as sandbox_spec, 
 # nobody's but the harness's: it reaches no service and needs no credential.
 NO_PROVIDER_MODEL = "mockllm/model"
 
+
+def inspect_model(model: str, subject: harnesses.Harness) -> str:
+    """The model string a run on `subject` really hands inspect.
+
+    Inspect's model is the judge's, and only Claude Code's legs ask inspect for
+    the agent as well. Any other harness is its own subprocess twice over --
+    agent and judge both -- so inspect is given a placeholder that reaches no
+    service, and `--model` names the harness's CLI model rather than a provider.
+
+    One function rather than the rule written out at each leg, because a caller
+    that asks a question *about the provider a run would reach* has to ask it of
+    this string: `--model` resolved is a model nothing calls on every leg but
+    the default one. The gateway-header guard asked the wrong one of those two
+    and refused runs that hand inspect no headers at all.
+    """
+    if subject.name != harnesses.DEFAULT:
+        return NO_PROVIDER_MODEL
+    return models.resolve(model)
+
 CLAUDE_CODE = "claude-code"
 NO_SANDBOX = "claude-code-no-sandbox"
 
@@ -1165,12 +1184,10 @@ def run(
         flush=True,
     )
 
-    resolved = models.resolve(model)
-    if subject.name != harnesses.DEFAULT:
-        # Inspect's own model is only the judge's, and routing has no judge: the
-        # agent is the harness's CLI, run as a subprocess. Handing inspect a
-        # provider here would demand a credential for a model nothing calls.
-        resolved = NO_PROVIDER_MODEL
+    # Routing has no judge at all, so on a non-default harness inspect is left
+    # with neither half of the work and gets the placeholder `inspect_model`
+    # hands it.
+    resolved = inspect_model(model, subject)
     # A directory per run, not per case: the CLI writes session state here and
     # the room is the same for every case, so sharing it costs nothing and
     # saves re-registering the room once per prompt. Removed on the way out --

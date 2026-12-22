@@ -19,6 +19,7 @@ temp directory rather than reading whatever happens to be checked out here.
 from __future__ import annotations
 
 import argparse
+import builtins
 import sys
 import asyncio
 import inspect
@@ -27,6 +28,7 @@ import io
 import json
 import os
 import re
+import tomllib
 import runpy
 import shutil
 import subprocess
@@ -57,6 +59,7 @@ from skillgauge import (
     staleness,
     structure,
 )
+from skillgauge import harness as harnesses
 from skillgauge import selection as select_module
 from skillgauge.datasets import EVALUATIONS_KEY, TRIGGER_KEY
 from skillgauge.engine import behavioral as engine_behavioral
@@ -3468,7 +3471,11 @@ class TestEngineGatewayHeaders(unittest.TestCase):
     """`ANTHROPIC_CUSTOM_HEADERS` is a claude CLI variable; inspect ignores it."""
 
     def setUp(self) -> None:
-        for var in (engine_models.CUSTOM_HEADERS_ENV, engine_models.AUTH_TOKEN_ENV):
+        for var in (
+            engine_models.CUSTOM_HEADERS_ENV,
+            engine_models.AUTH_TOKEN_ENV,
+            engine_models.API_KEY_ENV,
+        ):
             self.addCleanup(os.environ.pop, var, None)
             os.environ.pop(var, None)
 
@@ -3515,6 +3522,288 @@ class TestEngineGatewayHeaders(unittest.TestCase):
         with self.assertRaises(SystemExit) as caught:
             engine_models.model_args("anthropic/claude-opus-5")
         self.assertIn(engine_models.AUTH_TOKEN_ENV, str(caught.exception))
+
+    def test_the_gateway_key_is_redacted_from_what_a_log_records(self) -> None:
+        # What the pyproject floor buys, asserted rather than trusted, against
+        # the header pair a real caller configures. `user` is not a credential
+        # and stays readable, which is what shows the redaction is by header
+        # name rather than blanket.
+        from inspect_ai.model._model_config import model_args_for_log
+
+        os.environ[engine_models.API_KEY_ENV] = "the-key"
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = (
+            "Ocp-Apim-Subscription-Key: the-key\nuser: ci-runner\n"
+        )
+        args = engine_models.model_args("anthropic/claude-opus-5")
+        self.assertEqual(
+            args["default_headers"]["Ocp-Apim-Subscription-Key"], "the-key"
+        )
+        logged = str(model_args_for_log(args))
+        self.assertNotIn("the-key", logged)
+        self.assertIn("ci-runner", logged)
+
+    def test_the_pin_matches_what_the_guard_demands(self) -> None:
+        # A guard naming a version the package does not require would send
+        # people to an upgrade their install then undoes. CI installs the
+        # newest inspect either way, so without this the floor could be
+        # lowered to a logging version and every check would stay green.
+        # Read as data rather than as text, which is the only spelling that
+        # cannot be fooled twice: a substring passes on a truncated constant,
+        # because `inspect-ai>=0.3.29` is a prefix of the real pin, and any
+        # search over the file's text also matches the same entry commented
+        # out, which installs nothing.
+        pin = tomllib.loads(
+            (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
+        )
+        self.assertIn(
+            f"inspect-ai>={engine_models.REDACTING_INSPECT}",
+            pin["project"]["optional-dependencies"]["inspect"],
+        )
+
+    def test_an_inspect_that_logs_the_headers_is_refused(self) -> None:
+        # The floor is a request, not a guarantee: an older install already
+        # present, `--no-deps`, or a stale cached environment all satisfy
+        # nothing and fail silently, because the key only surfaces later in a
+        # file somebody downloads. Simulated by making the redactor a no-op.
+        os.environ[engine_models.API_KEY_ENV] = "the-key"
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = "Authorization: the-key"
+        with mock.patch(
+            "inspect_ai.model._model_config.model_args_for_log", lambda args: args
+        ):
+            with self.assertRaises(SystemExit) as caught:
+                engine_models.model_args("anthropic/claude-opus-5")
+        message = str(caught.exception)
+        self.assertIn(engine_models.REDACTING_INSPECT, message)
+        # The key that triggered the refusal must not be echoed in the refusal.
+        self.assertNotIn("the-key", message)
+
+    def test_no_gateway_headers_means_no_guard(self) -> None:
+        # The probe is scoped to the one path that hands inspect a credential.
+        # A run without gateway headers must not be refused by an old inspect
+        # it is not endangered by. The key is set so that reaching the guard
+        # would raise: without it the guard returns early and this would pass
+        # whether or not it was called.
+        os.environ[engine_models.API_KEY_ENV] = "the-key"
+        with mock.patch(
+            "inspect_ai.model._model_config.model_args_for_log", lambda args: args
+        ):
+            self.assertEqual(engine_models.model_args("anthropic/claude-opus-5"), {})
+
+    def test_the_free_wiring_run_is_never_refused(self) -> None:
+        # `mockllm` reaches no provider, so nothing it is handed can leak. A
+        # shell holding a gateway key and a leaking header must not break the
+        # one check that costs nothing, which is the exemption `model_args`
+        # already makes for its own reasons.
+        os.environ[engine_models.API_KEY_ENV] = "the-key"
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = "X-Sub: the-key"
+        self.assertEqual(engine_models.model_args("mockllm/model"), {})
+
+    def test_a_key_containing_a_backslash_is_still_caught(self) -> None:
+        # The key is the gateway's, not necessarily Anthropic's, so it can hold
+        # characters a repr escapes. Searching the rendered dict would miss
+        # this one against its own escaped rendering and wave the run through.
+        os.environ[engine_models.API_KEY_ENV] = "ab\\cd"
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = "X-Sub: ab\\cd"
+        with self.assertRaises(SystemExit) as caught:
+            engine_models.model_args("anthropic/claude-opus-5")
+        self.assertIn("X-Sub", str(caught.exception))
+
+    def test_a_key_colliding_with_the_probe_is_not_a_false_alarm(self) -> None:
+        # A short key can appear in the scaffolding the probe builds
+        # (`default_headers`, `<redacted>`, the header names). Refusing over
+        # that would stop a run whose key is in fact redacted.
+        os.environ[engine_models.API_KEY_ENV] = "headers"
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = "X-Api-Key: headers"
+        args = engine_models.model_args("anthropic/claude-opus-5")
+        self.assertEqual(args["default_headers"]["X-Api-Key"], "headers")
+
+    def test_a_header_inspect_will_not_read_as_a_credential_is_refused(self) -> None:
+        # The case a synthetic probe cannot see. A current inspect redacts by
+        # how the name ends, so `Authorization` comes back clean while this
+        # name is logged in full. Nothing is mocked: the installed inspect
+        # really does leave this one alone.
+        os.environ[engine_models.API_KEY_ENV] = "the-key"
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = "X-Gateway-Key-Id: the-key"
+        with self.assertRaises(SystemExit) as caught:
+            engine_models.model_args("anthropic/claude-opus-5")
+        message = str(caught.exception)
+        self.assertIn("X-Gateway-Key-Id", message)
+        self.assertNotIn("the-key", message)
+
+    def test_a_header_that_carries_no_key_is_not_a_leak(self) -> None:
+        # A gateway header set routinely carries something deliberately public
+        # beside the secret, and inspect leaves that readable on purpose.
+        # Refusing the run over it would be a false alarm nobody can act on,
+        # and `user` here is exactly the shape a real caller configures.
+        os.environ[engine_models.API_KEY_ENV] = "the-key"
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = (
+            "Ocp-Apim-Subscription-Key: the-key\nuser: ci-runner\n"
+        )
+        args = engine_models.model_args("anthropic/claude-opus-5")
+        self.assertEqual(args["default_headers"]["user"], "ci-runner")
+
+    def test_a_hand_assembled_environment_with_no_key_is_left_alone(self) -> None:
+        # Without a key skillgauge substituted, it cannot tell which header
+        # holds a secret, and guessing would refuse runs over headers that
+        # carry none. The gateway docs tell callers to use `$API_KEY` instead
+        # of pasting a literal, which is what keeps this path empty.
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = "X-Sub: pasted-literal"
+        args = engine_models.model_args("anthropic/claude-opus-5")
+        self.assertEqual(args["default_headers"]["X-Sub"], "pasted-literal")
+
+    def test_an_inspect_without_the_redactor_is_refused(self) -> None:
+        # `model_args_for_log` is private, so a later inspect may move it. A
+        # guard that cannot prove redaction fails closed, because the opposite
+        # drops the protection on exactly the upgrade nobody reads as risky.
+        os.environ[engine_models.API_KEY_ENV] = "the-key"
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = "X-Api-Key: the-key"
+        real_import = builtins.__import__
+
+        def no_redactor(name, *args, **kwargs):
+            if name == "inspect_ai.model._model_config":
+                raise ImportError("moved")
+            return real_import(name, *args, **kwargs)
+
+        with mock.patch.object(builtins, "__import__", no_redactor):
+            with self.assertRaises(SystemExit) as caught:
+                engine_models.model_args("anthropic/claude-opus-5")
+        message = str(caught.exception)
+        self.assertIn("cannot verify", message)
+        self.assertNotIn("the-key", message)
+
+
+class TestTheGatewayGuardRunsBeforeTheRunDoes(unittest.TestCase):
+    """The guard's point is to refuse before a skill's setup has executed.
+
+    `model_args` asks the same question, but only when something wants the
+    provider arguments, and that is well inside the run. Everything here drives
+    `_prepare_graded_run`, because the call there is the new behaviour: tests
+    that reach `model_args` directly pass whether or not it exists.
+    """
+
+    def setUp(self) -> None:
+        self.repo = Repo(self)
+        self.repo.skill("alpha", dataset=tier0_dataset("alpha"))
+        self.repo.activate()
+        for var in (
+            engine_models.CUSTOM_HEADERS_ENV,
+            engine_models.AUTH_TOKEN_ENV,
+            engine_models.API_KEY_ENV,
+        ):
+            self.addCleanup(os.environ.pop, var, None)
+            os.environ.pop(var, None)
+        self.probed: list[str] = []
+        patches = [
+            mock.patch.object(cli.engine, "require", lambda *a, **k: None),
+            mock.patch.object(
+                cli, "check_api_reachable",
+                lambda *a, **k: (self.probed.append("cli"), (True, "ok"))[1],
+            ),
+            mock.patch(
+                "skillgauge.engine.models.check_reachable",
+                lambda *a, **k: (self.probed.append("provider"), (True, "ok"))[1],
+            ),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def leaking_gateway(self) -> None:
+        # A real inspect leaves this name alone: it matches on how a name ends,
+        # and `-sub` is not one of the endings it reads as a credential.
+        os.environ[engine_models.API_KEY_ENV] = "the-key"
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = "X-Sub: the-key"
+
+    def prepare(self, *extra: str) -> list[str]:
+        args = cli.build_parser().parse_args(
+            ["behavioral", "--skill", "alpha", "--model", "opus", *extra]
+        )
+        return cli._prepare_graded_run(args)
+
+    def test_a_leaking_header_stops_the_command(self) -> None:
+        # `--skip-preflight` is the case the guard was added for: before it,
+        # the only thing that asked was the reachability probe, which this
+        # flag skips entirely. Deleting the call from `_prepare_graded_run`
+        # fails here and nowhere else.
+        self.leaking_gateway()
+        with self.assertRaises(SystemExit) as caught:
+            self.prepare("--skip-preflight")
+        message = str(caught.exception)
+        self.assertIn("X-Sub", message)
+        self.assertNotIn("the-key", message)
+
+    def test_it_refuses_before_anything_reaches_a_provider(self) -> None:
+        # Order, not just outcome: a refusal that arrives after the probes have
+        # run is a refusal after the round trips it exists to save, and the
+        # skill's setup is further down the same path.
+        self.leaking_gateway()
+        with self.assertRaises(SystemExit):
+            self.prepare()
+        self.assertEqual(self.probed, [])
+
+    def test_a_harness_that_reaches_no_provider_is_not_refused(self) -> None:
+        # The regression this guard introduced. A non-default harness hands
+        # inspect `mockllm`, so no header of ours is sent and none can be
+        # logged -- but the guard resolved `--model` instead and read the
+        # harness's own CLI model as `anthropic/...`, refusing a run over a
+        # leak that path cannot have. Such a run went through before this PR.
+        self.leaking_gateway()
+        self.assertEqual(
+            self.prepare("--skip-preflight", "--harness", "copilot"), ["alpha"]
+        )
+
+    def test_a_clean_gateway_is_left_alone(self) -> None:
+        # The guard must not stop a run whose key inspect does redact, or the
+        # two tests above would pass against a call that refuses everything.
+        os.environ[engine_models.API_KEY_ENV] = "the-key"
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = (
+            "Ocp-Apim-Subscription-Key: the-key\nuser: ci-runner\n"
+        )
+        self.assertEqual(self.prepare("--skip-preflight"), ["alpha"])
+
+
+class TestTheInspectModelIsOneAnswer(unittest.TestCase):
+    """Which model a run hands inspect is asked in three places; it is one rule.
+
+    It was written out at each leg, and the gateway guard then wrote a third,
+    different version of it -- which is how it came to ask about a model no
+    run on that leg passes to inspect.
+    """
+
+    def test_the_default_harness_gets_a_real_provider(self) -> None:
+        self.assertEqual(
+            engine_routing.inspect_model("opus", harnesses.get(harnesses.DEFAULT)),
+            engine_models.resolve("opus"),
+        )
+
+    def test_another_harness_gets_the_placeholder(self) -> None:
+        # Its agent is a subprocess and so is its judge, so inspect is left
+        # with neither half of the work.
+        self.assertEqual(
+            engine_routing.inspect_model("opus", harnesses.get("copilot")),
+            engine_routing.NO_PROVIDER_MODEL,
+        )
+
+    def test_a_harness_model_is_not_read_as_a_provider_model(self) -> None:
+        # The specific confusion behind the bug: `resolve` turns any unprefixed
+        # alias into an `anthropic/` model, so a harness CLI's own model name
+        # reads as one the gateway headers would ride along with.
+        self.assertTrue(engine_models.resolve("gpt-5").startswith("anthropic/"))
+        self.assertEqual(
+            engine_routing.inspect_model("gpt-5", harnesses.get("copilot")),
+            engine_routing.NO_PROVIDER_MODEL,
+        )
+
+    def test_no_leg_spells_the_rule_out_for_itself(self) -> None:
+        # The duplication is the defect, not the symptom: two copies agreed and
+        # a third did not. A leg that resolves the model and then substitutes
+        # the placeholder itself has started a fourth.
+        for source in (
+            inspect.getsource(cli._prepare_graded_run),
+            inspect.getsource(cli._run_behavioral),
+            inspect.getsource(engine_routing.run),
+        ):
+            self.assertNotIn("NO_PROVIDER_MODEL", source)
 
 
 class TestEngineListingNormalisation(unittest.TestCase):
@@ -4715,9 +5004,17 @@ class TestEveryLegThinksAsHardAsItWasTold(unittest.TestCase):
 
     def test_the_pin_matches_what_the_guard_demands(self) -> None:
         # A guard naming a version the package does not require would send
-        # people to an upgrade their install then undoes.
-        pin = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
-        self.assertIn("inspect-swe>=0.2.71", pin)
+        # people to an upgrade their install then undoes. Read as data, for
+        # the reason the inspect-ai pin beside it is: a substring passes
+        # against a longer version nobody meant to accept, and a search over
+        # the text matches the same entry commented out.
+        pin = tomllib.loads(
+            (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
+        )
+        self.assertIn(
+            "inspect-swe>=0.2.71",
+            pin["project"]["optional-dependencies"]["verify"],
+        )
 
     def test_the_behavioral_runner_hands_the_effort_down(self) -> None:
         # build_task grew the parameter once already without the caller

@@ -157,6 +157,10 @@ on:
           ANTHROPIC_CUSTOM_HEADERS for the routing and behavioral legs, one
           `Name: value` per line. `$API_KEY` is replaced with the key, so a
           gateway that wants the key in its own header needs no second secret.
+          Name that header so it ends in `-key`, `-token`, `-secret` or
+          `-auth`: these reach the eval log, which is uploaded as an artifact,
+          and inspect redacts by how the name ends. The run stops with an
+          error if the key would survive. See docs/usage.md.
         type: string
         default: ""
 
