@@ -324,7 +324,7 @@ def model_args(model: str) -> dict:
     return {"default_headers": headers}
 
 
-def check_gateway_credentials(model: str) -> None:
+def check_gateway_credentials(inspect_model: str) -> None:
     """Run the gateway checks before a command starts doing work.
 
     `model_args` already runs them, but only when something asks it for the
@@ -335,7 +335,14 @@ def check_gateway_credentials(model: str) -> None:
 
     Whether a configured key would be written to the log is not a question
     about reachability, so it should not be answered only when reachability
-    is. Both engines pass these arguments to inspect whatever the harness is,
-    so there is nothing a harness makes exempt.
+    is.
+
+    Takes the model string the run hands inspect, already resolved, rather
+    than whatever was typed after `--model`. The two part company on a
+    non-default harness, where inspect gets a placeholder that reaches no
+    provider: there `model_args` is empty, no header of ours is sent, and
+    there is nothing for this to refuse. `routing.inspect_model` is what tells
+    the two apart; asking it of `--model` resolved reports a leak on the one
+    path that cannot have one.
     """
-    model_args(resolve(model))
+    model_args(inspect_model)

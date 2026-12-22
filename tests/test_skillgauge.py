@@ -59,6 +59,7 @@ from skillgauge import (
     staleness,
     structure,
 )
+from skillgauge import harness as harnesses
 from skillgauge import selection as select_module
 from skillgauge.datasets import EVALUATIONS_KEY, TRIGGER_KEY
 from skillgauge.engine import behavioral as engine_behavioral
@@ -3669,6 +3670,140 @@ class TestEngineGatewayHeaders(unittest.TestCase):
         message = str(caught.exception)
         self.assertIn("cannot verify", message)
         self.assertNotIn("the-key", message)
+
+
+class TestTheGatewayGuardRunsBeforeTheRunDoes(unittest.TestCase):
+    """The guard's point is to refuse before a skill's setup has executed.
+
+    `model_args` asks the same question, but only when something wants the
+    provider arguments, and that is well inside the run. Everything here drives
+    `_prepare_graded_run`, because the call there is the new behaviour: tests
+    that reach `model_args` directly pass whether or not it exists.
+    """
+
+    def setUp(self) -> None:
+        self.repo = Repo(self)
+        self.repo.skill("alpha", dataset=tier0_dataset("alpha"))
+        self.repo.activate()
+        for var in (
+            engine_models.CUSTOM_HEADERS_ENV,
+            engine_models.AUTH_TOKEN_ENV,
+            engine_models.API_KEY_ENV,
+        ):
+            self.addCleanup(os.environ.pop, var, None)
+            os.environ.pop(var, None)
+        self.probed: list[str] = []
+        patches = [
+            mock.patch.object(cli.engine, "require", lambda *a, **k: None),
+            mock.patch.object(
+                cli, "check_api_reachable",
+                lambda *a, **k: (self.probed.append("cli"), (True, "ok"))[1],
+            ),
+            mock.patch(
+                "skillgauge.engine.models.check_reachable",
+                lambda *a, **k: (self.probed.append("provider"), (True, "ok"))[1],
+            ),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def leaking_gateway(self) -> None:
+        # A real inspect leaves this name alone: it matches on how a name ends,
+        # and `-sub` is not one of the endings it reads as a credential.
+        os.environ[engine_models.API_KEY_ENV] = "the-key"
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = "X-Sub: the-key"
+
+    def prepare(self, *extra: str) -> list[str]:
+        args = cli.build_parser().parse_args(
+            ["behavioral", "--skill", "alpha", "--model", "opus", *extra]
+        )
+        return cli._prepare_graded_run(args)
+
+    def test_a_leaking_header_stops_the_command(self) -> None:
+        # `--skip-preflight` is the case the guard was added for: before it,
+        # the only thing that asked was the reachability probe, which this
+        # flag skips entirely. Deleting the call from `_prepare_graded_run`
+        # fails here and nowhere else.
+        self.leaking_gateway()
+        with self.assertRaises(SystemExit) as caught:
+            self.prepare("--skip-preflight")
+        message = str(caught.exception)
+        self.assertIn("X-Sub", message)
+        self.assertNotIn("the-key", message)
+
+    def test_it_refuses_before_anything_reaches_a_provider(self) -> None:
+        # Order, not just outcome: a refusal that arrives after the probes have
+        # run is a refusal after the round trips it exists to save, and the
+        # skill's setup is further down the same path.
+        self.leaking_gateway()
+        with self.assertRaises(SystemExit):
+            self.prepare()
+        self.assertEqual(self.probed, [])
+
+    def test_a_harness_that_reaches_no_provider_is_not_refused(self) -> None:
+        # The regression this guard introduced. A non-default harness hands
+        # inspect `mockllm`, so no header of ours is sent and none can be
+        # logged -- but the guard resolved `--model` instead and read the
+        # harness's own CLI model as `anthropic/...`, refusing a run over a
+        # leak that path cannot have. Such a run went through before this PR.
+        self.leaking_gateway()
+        self.assertEqual(
+            self.prepare("--skip-preflight", "--harness", "copilot"), ["alpha"]
+        )
+
+    def test_a_clean_gateway_is_left_alone(self) -> None:
+        # The guard must not stop a run whose key inspect does redact, or the
+        # two tests above would pass against a call that refuses everything.
+        os.environ[engine_models.API_KEY_ENV] = "the-key"
+        os.environ[engine_models.CUSTOM_HEADERS_ENV] = (
+            "Ocp-Apim-Subscription-Key: the-key\nuser: ci-runner\n"
+        )
+        self.assertEqual(self.prepare("--skip-preflight"), ["alpha"])
+
+
+class TestTheInspectModelIsOneAnswer(unittest.TestCase):
+    """Which model a run hands inspect is asked in three places; it is one rule.
+
+    It was written out at each leg, and the gateway guard then wrote a third,
+    different version of it -- which is how it came to ask about a model no
+    run on that leg passes to inspect.
+    """
+
+    def test_the_default_harness_gets_a_real_provider(self) -> None:
+        self.assertEqual(
+            engine_routing.inspect_model("opus", harnesses.get(harnesses.DEFAULT)),
+            engine_models.resolve("opus"),
+        )
+
+    def test_another_harness_gets_the_placeholder(self) -> None:
+        # Its agent is a subprocess and so is its judge, so inspect is left
+        # with neither half of the work.
+        self.assertEqual(
+            engine_routing.inspect_model("opus", harnesses.get("copilot")),
+            engine_routing.NO_PROVIDER_MODEL,
+        )
+
+    def test_a_harness_model_is_not_read_as_a_provider_model(self) -> None:
+        # The specific confusion behind the bug: `resolve` turns any unprefixed
+        # alias into an `anthropic/` model, so a harness CLI's own model name
+        # reads as one the gateway headers would ride along with.
+        self.assertTrue(engine_models.resolve("gpt-5").startswith("anthropic/"))
+        self.assertEqual(
+            engine_routing.inspect_model("gpt-5", harnesses.get("copilot")),
+            engine_routing.NO_PROVIDER_MODEL,
+        )
+
+    def test_no_leg_spells_the_rule_out_for_itself(self) -> None:
+        # The duplication is the defect, not the symptom: two copies agreed and
+        # a third did not. A leg that resolves the model and then substitutes
+        # the placeholder itself has started a fourth.
+        for source in (
+            inspect.getsource(cli._prepare_graded_run),
+            inspect.getsource(cli._run_behavioral),
+            inspect.getsource(engine_routing.run),
+        ):
+            self.assertNotIn("NO_PROVIDER_MODEL", source)
 
 
 class TestEngineListingNormalisation(unittest.TestCase):
