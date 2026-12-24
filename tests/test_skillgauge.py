@@ -1207,6 +1207,67 @@ class TestActionLauncher(unittest.TestCase):
         known = set(actions[0].choices)
         self.assertEqual(set(), self.module.LIGHT_COMMANDS - known)
 
+    def test_the_launcher_forces_utf8_for_the_child_and_its_own_stdout(self) -> None:
+        # On Windows runners, both the launcher and the `skillgauge` child
+        # otherwise inherit CP1252. Non-Latin text is mangled to `?`, while
+        # CP1252-encodable bytes (like French accents) decode as `\ufffd` over
+        # the UTF-8 pipe and crash `sys.stdout.write(line)` on CP1252.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "pyproject.toml").write_text(
+                "[project]\nname = 'x'\n", encoding="utf-8"
+            )
+            repo = root / "repo"
+            repo.mkdir()
+            environment = {
+                "SKILLGAUGE_ACTION_PATH": str(root),
+                "SKILLGAUGE_COMMAND": "behavioral",
+                "SKILLGAUGE_REPO": str(repo),
+                "SKILLGAUGE_ARGS": "",
+                "SKILLGAUGE_STDIN": "",
+                "GITHUB_OUTPUT": str(root / "out"),
+                "PYTHONUTF8": "0",
+                "PYTHONIOENCODING": "cp1252",
+            }
+            lines = [
+                "  [PASS] Chinese: 会议周五9点开始\n",
+                "  [PASS] French: Le train part de Madrid à 10h30 (\ufffd)\n",
+            ]
+            proc = mock.Mock()
+            proc.stdout = iter(lines)
+            proc.wait.return_value = 0
+
+            raw = io.BytesIO()
+            cp1252_stdout = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+            with (
+                mock.patch.dict(os.environ, environment),
+                mock.patch.object(sys, "stdout", cp1252_stdout),
+                mock.patch.object(
+                    self.module.subprocess, "Popen", return_value=proc
+                ) as popen,
+            ):
+                code = self.module.main()
+                cp1252_stdout.flush()
+
+            self.assertEqual(0, code)
+            child_env = popen.call_args.kwargs["env"]
+            self.assertEqual("1", child_env["PYTHONUTF8"])
+            self.assertEqual("utf-8", child_env["PYTHONIOENCODING"])
+            written = raw.getvalue().decode("utf-8")
+            self.assertIn("会议周五9点开始", written)
+            self.assertIn("Le train part de Madrid à 10h30 (\ufffd)", written)
+
+    def test_the_action_runs_the_launcher_in_utf8_mode(self) -> None:
+        import yaml
+
+        action = yaml.safe_load((REPO_ROOT / "action.yml").read_text(encoding="utf-8"))
+        [step] = [
+            s for s in action["runs"]["steps"] if s.get("id") == "skillgauge"
+        ]
+        env = step["env"]
+        self.assertEqual("1", str(env["PYTHONUTF8"]))
+        self.assertEqual("utf-8", env["PYTHONIOENCODING"])
+
 
 class TestSelection(unittest.TestCase):
     """What CI runs for a change, and what it is right to skip."""
