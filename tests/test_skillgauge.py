@@ -2385,6 +2385,38 @@ class TestSkillStructure(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("skill-card.md", errors[0])
 
+    def test_required_file_is_checked_when_skill_file_is_unreadable(self) -> None:
+        self.repo.reactivate(skill_files="skill-card.md")
+        original_read_text = Path.read_text
+
+        def unreadable_skill(path, *args, **kwargs):
+            if path == self.folder / "SKILL.md":
+                raise OSError("unreadable")
+            return original_read_text(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", unreadable_skill):
+            errors = structure.skill_errors("demo-skill")
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn("cannot be read", errors[0])
+        self.assertIn("no `skill-card.md`", errors[1])
+
+    def test_required_file_is_checked_when_frontmatter_is_invalid(self) -> None:
+        self.repo.reactivate(skill_files="skill-card.md")
+        self.declares("name: [demo-skill\ndescription: broken")
+        errors = structure.skill_errors("demo-skill")
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn("not valid YAML", errors[0])
+        self.assertIn("no `skill-card.md`", errors[1])
+
+    def test_existing_required_file_sections_are_checked_with_invalid_frontmatter(self) -> None:
+        self.repo.reactivate(skill_files="skill-card.md", skill_sections="Owner")
+        self.write("# Missing frontmatter\n")
+        (self.folder / "skill-card.md").write_text("# Card\n", encoding="utf-8")
+        errors = structure.skill_errors("demo-skill")
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn("frontmatter", errors[0])
+        self.assertIn("no `## Owner` section", errors[1])
+
     def test_a_required_card_has_to_carry_the_sections_it_is_for(self) -> None:
         self.repo.reactivate(
             skill_files="skill-card.md", skill_sections="Description,Owner,License"
