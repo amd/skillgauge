@@ -259,9 +259,10 @@ def teardown(workspace, case, ctx): ...  # after it, even if the agent blew up
 
 `teardown` runs even when the agent itself blew up: it is wired to inspect's
 `Task.cleanup`, which runs inside a `finally` under a shielded cancel scope, so
-an exception or a cancelled sample does not skip it. The one exception is
-`--timeout` expiring: that kills the process outright, and nothing shielded
-survives it. Keep a case inside its own `--case-timeout` if a teardown is
+an exception or a cancelled sample does not skip it. Two things do: `--timeout`
+expiring, which kills the process outright so that nothing shielded survives
+it, and a `SystemExit` raised by `setup`, which `sources.resolve` does when it
+cannot find a checkout. Keep a case inside its own `--case-timeout` if a teardown is
 load-bearing.
 
 The three arguments:

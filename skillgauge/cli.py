@@ -1070,7 +1070,8 @@ def cmd_staleness(args: argparse.Namespace) -> int:
     if args.max_cases < 0 or args.concurrency < 0:
         raise SystemExit(
             "error: --max-cases and --concurrency count things, so they "
-            "cannot be negative. 0 means no cap on either."
+            "cannot be negative. 0 means not given: for --concurrency, "
+            "inspect's own default."
         )
 
     skills = _prepare_graded_run(args)

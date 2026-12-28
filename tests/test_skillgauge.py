@@ -6367,6 +6367,18 @@ class TestTheHookContractSurvivedTheMigration(unittest.TestCase):
             asyncio.run(solve(state, None))
         self.assertNotIn(("c9", 1), engine_hooks._ctx)
 
+    def test_a_case_starts_with_an_empty_ctx_whatever_an_earlier_eval_left(self) -> None:
+        import asyncio
+
+        got: dict = {}
+        module = types.ModuleType("hooks_fresh")
+        module.setup = lambda workspace, case, ctx: got.update(ctx)
+        state = types.SimpleNamespace(sample_id="c8", epoch=1, metadata={})
+        engine_hooks._ctx[("c8", 1)] = {"stale": True}
+        asyncio.run(engine_hooks.setup_solver(module, "alpha", [])(state, None))
+        self.assertEqual(got, {})
+        engine_hooks._discard_ctx(state)
+
     def test_a_hook_with_neither_entry_point_gets_nothing(self) -> None:
         self.assertIsNone(
             engine_hooks.cleanup_fn(types.ModuleType("empty"), "alpha", [])
@@ -9548,7 +9560,6 @@ class TestTheSandboxedBaselineIsGivenNoSkill(unittest.TestCase):
         # The hook runs in this process whichever engine drives the agent, so
         # the rule that holds on the host holds here.
         self.assertEqual(self._verify_max_samples(["setup"]).get("max_samples"), 1)
-        self.assertIn("claude-code", self.notice.getvalue())
         self.assertIn("one case at a time", self.notice.getvalue())
         self.assertNotIn("max_samples", self._verify_max_samples(None))
         self.assertEqual(

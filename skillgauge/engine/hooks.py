@@ -296,16 +296,18 @@ def setup_solver(
     @solver
     def _hook_setup():
         async def solve(state, generate):
+            # A case starts with an empty `ctx`, even if an earlier eval in this
+            # process left an entry under the same sample id.
+            ctx = _ctx[_key(state)] = {}
             try:
                 _returned_template_vars(
-                    module.setup(
-                        case_workspace(), _case_for(state, cases), _ctx_for(state)
-                    ),
+                    module.setup(case_workspace(), _case_for(state, cases), ctx),
                     skill,
                 )
             except SystemExit:
-                # inspect's cleanup catches `Exception` only, so this exit would
-                # skip `cleanup_fn` and leave the entry behind for the next eval.
+                # A `SystemExit` out of the solve phase is not an `Exception`, so
+                # inspect skips the scoring `finally` that runs `cleanup_fn`, and
+                # nothing else would drop this entry.
                 _discard_ctx(state)
                 raise
             return state
