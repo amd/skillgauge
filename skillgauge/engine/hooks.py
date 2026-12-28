@@ -38,7 +38,7 @@ empty: it used to carry `setup_session`'s return value, and that entry point is
 refused below.
 
 A skill that defines `setup`, `teardown` or `check` runs its cases one at a
-time, on both engines (`runs_one_case_at_a_time`): they run in this process, and
+time (`runs_one_case_at_a_time`; `check` only on the host engine): they run in this process, and
 a hook that changes `PATH` or the environment would otherwise act on every case
 in flight.
 

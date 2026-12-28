@@ -6120,6 +6120,20 @@ class TestAnUngradedCheckIsAnErrorNotAFailure(unittest.TestCase):
         self.assertIn("could not be graded", outcome.error or "")
         self.assertFalse(outcome.degraded)
 
+    def test_a_hooks_provider_wording_is_not_read_beside_a_benign_judge_failure(self) -> None:
+        # Another ungraded check in the same attempt must not carry the hook's
+        # text into the heuristic with it.
+        log = self._log([
+            {"kind": "check", "expectation": "evals/hooks.py check()",
+             "passed": False, "graded": False,
+             "detail": "check() could not be run: TimeoutError: 503 gateway timed out"},
+            {"kind": "expected_behavior", "expectation": "e", "passed": False,
+             "graded": False, "detail": "judge answered in prose"},
+        ])
+        outcome = engine_behavioral._outcomes(log, "alpha", [self._case("c1")])[0]
+        self.assertIn("could not be graded", outcome.error or "")
+        self.assertFalse(outcome.degraded)
+
     def test_a_judge_that_could_not_answer_can_still_read_as_an_outage(self) -> None:
         # The exemption is for the hook alone: a judge that failed with provider
         # wording still counts, even alongside a hook that could not run.
@@ -6640,6 +6654,58 @@ class TestTheHookContractSurvivedTheMigration(unittest.TestCase):
         self._off_loop([lambda run, case, ctx: seen.append(threading.current_thread())])
         self.assertEqual(len(seen), 1)
         self.assertIsNot(seen[0], threading.main_thread())
+
+    def test_an_abandoned_check_does_not_hold_the_process_open(self) -> None:
+        # The reason the hook runs in a daemon thread and not the executor
+        # behind `asyncio.to_thread`: shutting that down waits for a hung hook.
+        import subprocess
+
+        script = (
+            "import asyncio, time, types\n"
+            "from skillgauge.engine import hooks\n"
+            "hooks.CHECK_TIMEOUT_S = 0.05\n"
+            "m = types.ModuleType('h')\n"
+            "m.check = lambda run, case, ctx: time.sleep(8)\n"
+            "state = types.SimpleNamespace(sample_id='x', epoch=1, metadata={})\n"
+            "r = hooks.check_runner(m, [])\n"
+            "print(asyncio.run(hooks.run_check_off_loop(r, object(), state)).graded)\n"
+        )
+        started = time.monotonic()
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True,
+            timeout=30, cwd=str(Path(__file__).resolve().parent.parent),
+        )
+        self.assertEqual(result.stdout.strip(), "False", result.stderr)
+        self.assertLess(time.monotonic() - started, 6)
+
+    def test_an_abandoned_check_that_finishes_later_does_not_break_the_loop(self) -> None:
+        # Its result arrives after the timeout already answered; the loop must
+        # shrug it off rather than raise InvalidStateError into its handler.
+        import time
+
+        errors = []
+
+        def check(run, case, ctx):
+            time.sleep(0.3)
+
+        module = types.ModuleType("hooks_late")
+        module.check = check
+        runner = engine_hooks.check_runner(module, [])
+        state = types.SimpleNamespace(sample_id="k16", epoch=1, metadata={})
+
+        async def go():
+            asyncio.get_running_loop().set_exception_handler(
+                lambda loop, context: errors.append(context)
+            )
+            outcome = await engine_hooks.run_check_off_loop(runner, object(), state)
+            await asyncio.sleep(0.8)
+            return outcome
+
+        with mock.patch.object(engine_hooks, "CHECK_TIMEOUT_S", 0.05):
+            outcome = asyncio.run(go())
+        engine_hooks._discard_ctx(state)
+        self.assertFalse(outcome.graded)
+        self.assertEqual(errors, [])
 
     def test_a_check_that_runs_too_long_is_abandoned_not_failed(self) -> None:
         import time
@@ -9883,7 +9949,7 @@ class TestACheckHookRunsThroughTheTaskTheEngineBuilds(unittest.TestCase):
         repo = Repo(self)
         repo.skill("alpha", dataset=tier0_dataset("alpha"), hooks=hook_source)
         repo.activate()
-        cases = [c for c in datasets.load_all_cases() if c.skill == "alpha"][:1]
+        cases = [c for c in datasets.load_all_cases() if c.skill == "alpha"][:3]
         return cases, engine_behavioral
 
     def test_every_sample_is_marked_when_the_skill_has_a_check(self) -> None:
@@ -9891,7 +9957,7 @@ class TestACheckHookRunsThroughTheTaskTheEngineBuilds(unittest.TestCase):
         task = behavioral.build_task(
             "alpha", cases, "mockllm/model", solver_factory=lambda d, env: None
         )
-        self.assertTrue(task.dataset)
+        self.assertGreaterEqual(len(task.dataset), 2, "one sample cannot show 'every'")
         self.assertTrue(
             all(s.metadata.get(engine_convert.WANTS_RUN) for s in task.dataset)
         )
@@ -9901,6 +9967,7 @@ class TestACheckHookRunsThroughTheTaskTheEngineBuilds(unittest.TestCase):
         task = behavioral.build_task(
             "alpha", cases, "mockllm/model", solver_factory=lambda d, env: None
         )
+        self.assertGreaterEqual(len(task.dataset), 2)
         self.assertFalse(
             any(s.metadata.get(engine_convert.WANTS_RUN) for s in task.dataset)
         )
@@ -9914,6 +9981,7 @@ class TestACheckHookRunsThroughTheTaskTheEngineBuilds(unittest.TestCase):
         from inspect_ai.solver import solver
 
         cases, behavioral = self._task("")
+        cases = cases[:1]
         case_id = cases[0].id
         hook = (
             "def check(run, case, ctx):\n"
