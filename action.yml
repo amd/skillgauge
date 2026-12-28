@@ -116,6 +116,8 @@ runs:
       id: skillgauge
       shell: python
       env:
+        PYTHONUTF8: "1"
+        PYTHONIOENCODING: "utf-8"
         SKILLGAUGE_COMMAND: ${{ inputs.command }}
         SKILLGAUGE_ARGS: ${{ inputs.args }}
         SKILLGAUGE_REPO: ${{ inputs.repo }}

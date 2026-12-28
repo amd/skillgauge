@@ -108,7 +108,17 @@ def install_source(source: Path, command: str) -> str:
     return str(source) if first in LIGHT_COMMANDS else f"{source}[inspect]"
 
 
+def _use_utf8_streams() -> None:
+    """Switch stdout/stderr to UTF-8 so forwarding UTF-8 child output cannot
+    fail with `UnicodeEncodeError` on a Windows CP1252 console or pipe."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def main() -> int:
+    _use_utf8_streams()
     repo = Path(_env("SKILLGAUGE_REPO", ".") or ".").expanduser().resolve()
     command = _env("SKILLGAUGE_COMMAND")
     if not command:
@@ -137,7 +147,16 @@ def main() -> int:
     # `SKILLGAUGE_REPO` because the input may be relative -- `repo: fixture` --
     # and the child runs from the repo it names, where resolving that same
     # relative path again lands a directory deeper.
-    child_env = {**os.environ, "SKILLGAUGE_REPO": str(repo)}
+    # `PYTHONUTF8` and `PYTHONIOENCODING` because the pipe below decodes as
+    # UTF-8: on Windows without them the child inherits CP1252, mangling
+    # non-Latin output to `?` and emitting raw CP1252 bytes that decode as
+    # `\ufffd`.
+    child_env = {
+        **os.environ,
+        "SKILLGAUGE_REPO": str(repo),
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
+    }
     try:
         proc = subprocess.Popen(
             cmd,
