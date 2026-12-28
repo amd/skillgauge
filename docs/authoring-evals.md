@@ -270,7 +270,7 @@ The three arguments:
 |---|---|
 | `workspace` | A fresh per-case directory **on the host**, removed after `teardown`. Yours to write in. |
 | `case` | The `Case` being run — `case.id`, `case.prompt`, and the rest of the dataset row. |
-| `ctx` | Always `{}`. It carried `setup_session`'s return value, and that entry point is gone. |
+| `ctx` | One dict per case, handed to `setup` and again to `teardown`, so a hook can park what it changed in the first and undo it in the second. It starts empty, and `teardown` can receive it empty or partly filled if `setup` raised or the case was cancelled first, so read it with `.get`. |
 
 `workspace` is on the host under every engine, including `claude-code`, where
 the agent itself works inside a container. It is scratch space for the hook's
@@ -278,6 +278,22 @@ own use — fetching a source tree, holding a scoring script — not the agent's
 room. A hook that needs to put a file where the *agent* will see it should use
 [inspect's sandbox API](https://inspect.aisi.org.uk/sandboxing.html), which can
 address the guest; writing to `workspace` will not reach it.
+
+An exception raised by `teardown` is logged by inspect as a warning and does not
+fail the case, so a teardown that must not fail silently should catch and
+report its own errors.
+
+**A skill that defines `setup` or `teardown` runs one case at a time**, on both
+engines, and the run prints a line saying so. Both entry points run in the
+grading process, and the retired engine ran them for one case at a time, so
+a hook that prepends to `PATH`, sets an environment variable or stops a shared
+container acts on every case in flight; on the host engine an agent that
+starts while an earlier case's change is still in place inherits it.
+skillgauge cannot tell such a hook from one that only writes files, so it
+serialises the skill's cases rather than guess. A run takes correspondingly
+longer, so budget `--timeout` for the cases one after another.
+`staleness --concurrency N`, with N above zero, overrides the rule where you
+know the hook is safe to overlap; the other commands have no such flag.
 
 **Two entry points are no longer supported**, and a skill that defines either
 is refused rather than having it silently skipped:

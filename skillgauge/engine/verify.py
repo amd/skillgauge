@@ -313,7 +313,9 @@ def run(
     `behavioral.run`. Both legs take them, so a staleness run measures the
     same way whichever engine it asked for -- an option that worked on one
     engine and was silently dropped on the other would make two runs of the
-    same command incomparable without saying so.
+    same command incomparable without saying so. A skill whose hook defines
+    `setup` or `teardown` runs one case at a time unless `concurrency` says
+    otherwise, as on the host (see `hooks.max_samples`).
     """
     from inspect_ai import eval as inspect_eval
 
@@ -341,6 +343,7 @@ def run(
             task = build_task(
                 skill, skill_cases, model, effort=effort, install=install
             )
+            in_flight = hooks.max_samples(skill, concurrency, label)
         except prerequisites.PrerequisiteError as exc:
             # A declaration this engine refuses to carry into a container -- a
             # step naming the answer key -- fails its skill, as on the host.
@@ -368,7 +371,7 @@ def run(
             fail_on_error=False,
             display="plain",
             epochs=attempts,
-            **({"max_samples": concurrency} if concurrency else {}),
+            **({"max_samples": in_flight} if in_flight else {}),
         )
         if not logs and behavioral.stop_requested():
             # See `behavioral.run`.

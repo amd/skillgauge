@@ -4328,6 +4328,33 @@ class TestWhichHookEntryPointsSurvive(unittest.TestCase):
         mod = self.module("check = True\nsetup_session = 3\n")
         self.assertEqual(engine_hooks.unsupported_entry_points(mod), [])
 
+    def test_setup_and_teardown_share_one_ctx_per_case(self) -> None:
+        # A hook that parks what it changed in `ctx` and undoes it in teardown
+        # -- the PATH it replaced, a temp directory -- finds nothing to undo if
+        # teardown is handed a fresh dict.
+        class State:
+            def __init__(self, sample_id, epoch=1):
+                self.sample_id, self.epoch = sample_id, epoch
+
+        a, a2, b = State("a"), State("a"), State("b")
+        first = engine_hooks._ctx_for(a)
+        first["_replay"] = "kept"
+        self.assertIs(engine_hooks._ctx_for(a2), first)
+        self.assertEqual(engine_hooks._ctx_for(b), {})
+        self.assertEqual(engine_hooks._ctx_for(State("a", epoch=2)), {})
+        engine_hooks._discard_ctx(a)
+        self.assertEqual(engine_hooks._ctx_for(a), {})
+        for state in (a, b, State("a", epoch=2)):
+            engine_hooks._discard_ctx(state)
+
+    def test_only_a_setup_or_teardown_makes_a_skill_run_serially(self) -> None:
+        self.assertFalse(engine_hooks.runs_one_case_at_a_time(None))
+        self.assertFalse(engine_hooks.runs_one_case_at_a_time(self.module("x = 1\n")))
+        self.assertTrue(engine_hooks.runs_one_case_at_a_time(
+            self.module("def setup(w, c, x): pass\n")))
+        self.assertTrue(engine_hooks.runs_one_case_at_a_time(
+            self.module("def teardown(w, c, x): pass\n")))
+
     def test_a_setup_that_returns_template_vars_is_refused(self) -> None:
         # Dropping them would leave `{placeholder}` in the prompt the agent is
         # graded on, which reads as a badly written case.
@@ -6293,6 +6320,52 @@ class TestTheHookContractSurvivedTheMigration(unittest.TestCase):
         module = types.ModuleType("hooks_setup_only")
         module.setup = lambda workspace, case, ctx: None
         self.assertIsNotNone(engine_hooks.cleanup_fn(module, "alpha", []))
+
+    def test_teardown_sees_what_setup_left_in_ctx(self) -> None:
+        # The retired engine passed one dict to `setup` and `teardown`. A hook that
+        # parks what it changed in `ctx` during `setup` -- the PATH it replaced
+        # -- and restores it in `teardown` depends on that; a fresh `{}` per
+        # call made teardown a no-op and left the change in place for the next
+        # case.
+        import asyncio
+
+        seen: dict = {}
+
+        def setup(workspace, case, ctx):
+            ctx["before"] = "the original PATH"
+
+        def teardown(workspace, case, ctx):
+            seen.update(ctx)
+
+        module = types.ModuleType("hooks_ctx")
+        module.setup, module.teardown = setup, teardown
+        state = types.SimpleNamespace(sample_id="c1", epoch=1, metadata={})
+
+        solve = engine_hooks.setup_solver(module, "alpha", [])
+        asyncio.run(solve(state, None))
+        asyncio.run(engine_hooks.cleanup_fn(module, "alpha", [])(state))
+
+        self.assertEqual(seen, {"before": "the original PATH"})
+        # Gone afterwards, so the next case with this id starts empty.
+        self.assertEqual(engine_hooks._ctx_for(state), {})
+        engine_hooks._discard_ctx(state)
+
+    def test_a_setup_that_exits_leaves_no_ctx_behind(self) -> None:
+        # inspect's cleanup catches `Exception` only, so a `SystemExit` out of
+        # `setup` skips `cleanup_fn`; the entry must not outlive the eval.
+        import asyncio
+
+        def setup(workspace, case, ctx):
+            ctx["parked"] = True
+            return {"not": "allowed"}  # refused with a SystemExit
+
+        module = types.ModuleType("hooks_exit")
+        module.setup = setup
+        state = types.SimpleNamespace(sample_id="c9", epoch=1, metadata={})
+        solve = engine_hooks.setup_solver(module, "alpha", [])
+        with self.assertRaises(SystemExit):
+            asyncio.run(solve(state, None))
+        self.assertNotIn(("c9", 1), engine_hooks._ctx)
 
     def test_a_hook_with_neither_entry_point_gets_nothing(self) -> None:
         self.assertIsNone(
@@ -8827,6 +8900,55 @@ class TestTheCostControlsBindBothHalvesEqually(unittest.TestCase):
         self.assertEqual(seen.get("epochs"), 3)
         self.assertEqual(seen.get("max_samples"), 8)
 
+    def _max_samples_for(self, hook, **kwargs):
+        module = None
+        if hook is not None:
+            module = types.ModuleType("h")
+            for name in hook:
+                setattr(module, name, lambda *a, **k: None)
+        seen = {}
+        self.notice = io.StringIO()
+        with mock.patch.object(engine_behavioral, "sandbox_spec"), \
+                mock.patch.object(engine_prerequisites, "on_host",
+                                  lambda skill: contextlib.nullcontext({})), \
+                mock.patch.object(engine_behavioral, "stop_requested", lambda: False), \
+                mock.patch.object(engine_behavioral, "build_task", lambda *a, **k: "task"), \
+                mock.patch.object(engine_behavioral, "models", mock.MagicMock()), \
+                mock.patch.object(engine_behavioral.hooks, "load", lambda skill: module), \
+                mock.patch.object(engine_behavioral, "run_eval",
+                                  lambda ev, task, **kw: seen.update(kw) or []), \
+                contextlib.redirect_stdout(self.notice):
+            engine_behavioral.run(
+                ["alpha"], self._cases()[:1], "mockllm/model", "high",
+                solver_factory=None, **kwargs,
+            )
+        return seen
+
+    def test_a_skill_with_a_setup_hook_runs_one_case_at_a_time(self) -> None:
+        # A hook that prepends to PATH does it for the process, so two cases
+        # in flight land in each other's room.
+        self.assertEqual(self._max_samples_for(["setup"]).get("max_samples"), 1)
+        self.assertEqual(self._max_samples_for(["teardown"]).get("max_samples"), 1)
+
+    def test_running_one_case_at_a_time_is_announced(self) -> None:
+        # The notice is the only sign that a slow run was serialised on purpose.
+        self._max_samples_for(["setup"])
+        self.assertIn("alpha: one case at a time", self.notice.getvalue())
+        self.assertIn("setup or teardown", self.notice.getvalue())
+        self._max_samples_for(["setup"], concurrency=4)
+        self.assertNotIn("one case at a time", self.notice.getvalue())
+        self._max_samples_for(None)
+        self.assertNotIn("one case at a time", self.notice.getvalue())
+
+    def test_a_skill_without_hooks_keeps_inspects_default(self) -> None:
+        self.assertNotIn("max_samples", self._max_samples_for(None))
+        self.assertNotIn("max_samples", self._max_samples_for([]))
+
+    def test_an_explicit_concurrency_wins_over_the_hook_rule(self) -> None:
+        self.assertEqual(
+            self._max_samples_for(["setup"], concurrency=4).get("max_samples"), 4
+        )
+
     def test_which_half_it_is_reaches_the_task(self) -> None:
         # `baseline` names the task and tags the log. Dropping it from this
         # call builds a graded task out of a baseline run, so the two halves
@@ -8840,6 +8962,7 @@ class TestTheCostControlsBindBothHalvesEqually(unittest.TestCase):
                 mock.patch.object(engine_behavioral, "build_task",
                                   lambda *a, **k: seen.update(k) or "task"), \
                 mock.patch.object(engine_behavioral, "models", mock.MagicMock()), \
+                mock.patch.object(engine_behavioral.hooks, "load", lambda skill: None), \
                 mock.patch.object(engine_behavioral, "run_eval",
                                   lambda ev, task, **kw: []), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -8859,6 +8982,7 @@ class TestTheCostControlsBindBothHalvesEqually(unittest.TestCase):
                 mock.patch.object(engine_behavioral, "stop_requested", lambda: False), \
                 mock.patch.object(engine_behavioral, "build_task", lambda *a, **k: "task"), \
                 mock.patch.object(engine_behavioral, "models", mock.MagicMock()), \
+                mock.patch.object(engine_behavioral.hooks, "load", lambda skill: None), \
                 mock.patch.object(engine_behavioral, "run_eval",
                                   lambda ev, task, **kw: seen.update(kw) or []), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -9397,6 +9521,39 @@ class TestTheSandboxedBaselineIsGivenNoSkill(unittest.TestCase):
             )
         self.assertFalse(seen["install"])
         self.assertEqual(seen["epochs"], 3)
+
+    def _verify_max_samples(self, hook, **kwargs):
+        self.notice = io.StringIO()
+        module = None
+        if hook is not None:
+            module = types.ModuleType("h")
+            for name in hook:
+                setattr(module, name, lambda *a, **k: None)
+        seen: dict = {}
+        with mock.patch.object(engine_verify, "require", lambda: None), \
+                mock.patch.object(engine_verify.sandbox_spec, "require_provider",
+                                  lambda: None), \
+                mock.patch.object(engine_verify, "build_task",
+                                  lambda *a, **k: "task"), \
+                mock.patch.object(engine_verify.hooks, "load", lambda skill: module), \
+                mock.patch.object(engine_verify.behavioral, "run_eval",
+                                  lambda ev, task, **kw: seen.update(kw) or []), \
+                contextlib.redirect_stdout(self.notice):
+            engine_verify.run(
+                ["run"], self.cases, "mockllm/model", "high", **kwargs
+            )
+        return seen
+
+    def test_a_hooked_skill_runs_one_case_at_a_time_in_the_sandbox_too(self) -> None:
+        # The hook runs in this process whichever engine drives the agent, so
+        # the rule that holds on the host holds here.
+        self.assertEqual(self._verify_max_samples(["setup"]).get("max_samples"), 1)
+        self.assertIn("claude-code", self.notice.getvalue())
+        self.assertIn("one case at a time", self.notice.getvalue())
+        self.assertNotIn("max_samples", self._verify_max_samples(None))
+        self.assertEqual(
+            self._verify_max_samples(["setup"], concurrency=4).get("max_samples"), 4
+        )
 
 
 class TestContaminationIsJudgedOnTheSkillsRealPath(unittest.TestCase):

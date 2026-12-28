@@ -1651,7 +1651,9 @@ def build_parser() -> argparse.ArgumentParser:
             "half is the slow one -- an agent with no skill explores -- and "
             "running its cases one after another is where the wall clock "
             "goes. Raise it as far as the engine's sandboxes and the model's "
-            "rate limits will take. Default: 0, inspect's own default."
+            "rate limits will take. Default: 0, inspect's own default, except "
+            "that a skill whose evals/hooks.py defines setup or teardown runs "
+            "one case at a time; any value above 0 overrides that."
         ),
     )
     staleness_parser.set_defaults(handler=cmd_staleness)

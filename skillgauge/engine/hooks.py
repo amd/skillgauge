@@ -32,8 +32,14 @@ this is a host-side scratch directory for the hook's own use, which is what
 `sources.resolve(skill, cache_dir)` wants. A hook that needs to reach the
 agent's room should use inspect's sandbox API.
 
-`ctx` is always `{}`. It carried `setup_session`'s return value, and that
-entry point is refused below, so there is nothing left to put in it.
+`ctx` is one dict per case, handed to `setup` and again to `teardown`, so a
+hook can park what it changed in the first and undo it in the second. It starts
+empty: it used to carry `setup_session`'s return value, and that entry point is
+refused below.
+
+A skill that defines `setup` or `teardown` runs its cases one at a time, on both
+engines (`runs_one_case_at_a_time`): both run in this process, and a hook that
+changes `PATH` or the environment would otherwise act on every case in flight.
 
 **Not supported, and refused rather than approximated.**
 
@@ -142,6 +148,33 @@ def _discard_workspace() -> None:
     store().set(WORKSPACE_KEY, "")
 
 
+# The `ctx` dict each case's `setup` and `teardown` share, keyed by sample and
+# epoch. Kept here rather than in inspect's store: the store is serialised into
+# the log, and what a hook parks in `ctx` -- a temp directory, the `PATH` it is
+# about to replace -- is its own business and has no place in a report.
+_ctx: dict[tuple[str, int], dict] = {}
+
+
+def _key(state) -> tuple[str, int]:
+    return (str(getattr(state, "sample_id", "")), int(getattr(state, "epoch", 1) or 1))
+
+
+def _ctx_for(state) -> dict:
+    """This case's `ctx`: one dict, handed to `setup` and again to `teardown`.
+
+    The legacy engine passed `setup`, `teardown` and `check` the same per-case
+    dict, so a hook could stash what it had changed in `setup` -- the temp
+    directory, the `PATH` it replaced -- and put it back in `teardown`. A fresh
+    `{}` per call turns that into a `teardown` that finds nothing to undo, which
+    leaves the change in place for the next case.
+    """
+    return _ctx.setdefault(_key(state), {})
+
+
+def _discard_ctx(state) -> None:
+    _ctx.pop(_key(state), None)
+
+
 def _case_for(state, cases: list[Case] | None) -> Case | dict:
     """The `Case` this sample came from, for the hook's second argument.
 
@@ -176,6 +209,47 @@ def load(skill: str) -> ModuleType | None:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def runs_one_case_at_a_time(module: ModuleType | None) -> bool:
+    """Whether this skill's cases must not overlap, because its hook may share state.
+
+    `setup` and `teardown` run in this process, whichever engine drives the
+    agent, and the legacy engine ran them for one case at a time -- the only
+    mode a hook author could have tested. A hook that puts a stub on `PATH`, sets
+    an environment variable, or stops a container it did not name per case acts
+    on the whole process or the whole machine; on the host engine each agent is
+    started with a copy of `os.environ` taken when it starts, so an agent that
+    starts while an earlier case's change is still in place inherits it.
+    inspect runs a task's samples concurrently, so such a hook meets its
+    neighbour's state, or raises because it noticed. Nothing here can tell a
+    hook that touches shared state from one that does not, so a skill that ships
+    `setup` or `teardown` gets one case at a time unless the caller asked for a
+    positive number.
+    """
+    if module is None:
+        return False
+    return any(callable(getattr(module, name, None)) for name in ("setup", "teardown"))
+
+
+def max_samples(skill: str, concurrency: int, label: str) -> int:
+    """The `max_samples` to hand inspect for this skill; 0 leaves its default.
+
+    An explicit `concurrency` wins; 0 is the "not given" default, not "no cap",
+    so it does not lift the rule. Otherwise a skill whose hook runs one case
+    at a time (`runs_one_case_at_a_time`) gets 1, and says so, because a run
+    that quietly took `n` times longer is a surprise the output should explain.
+    Both engines call this, so a skill behaves the same under either.
+    """
+    if concurrency or not runs_one_case_at_a_time(load(skill)):
+        return concurrency
+    print(
+        f"[{label}] {skill}: one case at a time, because its evals/hooks.py "
+        "defines setup or teardown, which run in this process and may share "
+        "state between cases",
+        flush=True,
+    )
+    return 1
 
 
 def unsupported_entry_points(module: ModuleType | None) -> list[str]:
@@ -222,9 +296,18 @@ def setup_solver(
     @solver
     def _hook_setup():
         async def solve(state, generate):
-            _returned_template_vars(
-                module.setup(case_workspace(), _case_for(state, cases), {}), skill
-            )
+            try:
+                _returned_template_vars(
+                    module.setup(
+                        case_workspace(), _case_for(state, cases), _ctx_for(state)
+                    ),
+                    skill,
+                )
+            except SystemExit:
+                # inspect's cleanup catches `Exception` only, so this exit would
+                # skip `cleanup_fn` and leave the entry behind for the next eval.
+                _discard_ctx(state)
+                raise
             return state
 
         return solve
@@ -259,8 +342,9 @@ def cleanup_fn(
     async def _cleanup(state) -> None:
         try:
             if callable(teardown):
-                teardown(case_workspace(), _case_for(state, cases), {})
+                teardown(case_workspace(), _case_for(state, cases), _ctx_for(state))
         finally:
             _discard_workspace()
+            _discard_ctx(state)
 
     return _cleanup

@@ -849,10 +849,12 @@ def run(
     is the ordinary run and leaves the logs exactly as they were.
 
     `concurrency` caps how many cases are in flight at once; 0 leaves
-    inspect's own default alone. Not raised by default: the agents these legs
-    drive hold real sandboxes and real rate limits, and a default that
-    multiplied either would be a change to every existing command rather than
-    an option on a slow one.
+    inspect's own default alone, except for a skill whose `evals/hooks.py`
+    defines `setup` or `teardown`, which runs one case at a time (see
+    `hooks.max_samples`). Not raised by default: the agents these legs drive
+    hold real sandboxes and real rate limits, and a default that multiplied
+    either would be a change to every existing command rather than an option on
+    a slow one. Only `staleness` exposes it as a flag.
     """
     from inspect_ai import eval as inspect_eval
 
@@ -875,6 +877,7 @@ def run(
         each = "" if attempts <= 1 else f", {attempts} attempts each"
         print(f"[{label}] {skill}: {len(skill_cases)} case(s){each}", flush=True)
         try:
+            in_flight = hooks.max_samples(skill, concurrency, label)
             # Around the whole task rather than per case: on the host one
             # install serves every case, and what it built is removed once the
             # last of them is graded.
@@ -909,7 +912,7 @@ def run(
                     # that collided -- so the repeats stay inside one log and the
                     # epoch on each sample is what tells them apart.
                     epochs=attempts,
-                    **({"max_samples": concurrency} if concurrency else {}),
+                    **({"max_samples": in_flight} if in_flight else {}),
                     fail_on_error=False,
                     # skillgauge's own progress lines are the report; inspect's
                     # rich display takes over the terminal and produces nothing
