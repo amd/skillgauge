@@ -8,7 +8,7 @@ A hook module holds environment plumbing that the dataset format cannot
 express -- tearing down a container, clearing a stale endpoint -- so that
 prompts and expectations stay readable without opening Python. The legacy
 engine ran four entry points; two of them survive the move to inspect_ai
-unchanged, and two do not.
+unchanged, a third on the host engine only, and one does not.
 
 **Supported.** `setup(workspace, case, ctx)` before each case and
 `teardown(workspace, case, ctx)` after it. inspect already has both shapes:
@@ -32,21 +32,25 @@ this is a host-side scratch directory for the hook's own use, which is what
 `sources.resolve(skill, cache_dir)` wants. A hook that needs to reach the
 agent's room should use inspect's sandbox API.
 
-`ctx` is one dict per case, handed to `setup` and again to `teardown`, so a
+`ctx` is one dict per case, handed to `setup`, `teardown` and `check`, so a
 hook can park what it changed in the first and undo it in the second. It starts
 empty: it used to carry `setup_session`'s return value, and that entry point is
 refused below.
 
-A skill that defines `setup` or `teardown` runs its cases one at a time, on both
-engines (`runs_one_case_at_a_time`): both run in this process, and a hook that
-changes `PATH` or the environment would otherwise act on every case in flight.
+A skill that defines `setup`, `teardown` or `check` runs its cases one at a
+time, on both engines (`runs_one_case_at_a_time`): they run in this process, and
+a hook that changes `PATH` or the environment would otherwise act on every case
+in flight.
+
+**Supported on the host engine only.** `check(run, case, ctx)` runs after the
+agent and raises to fail a case. It is handed a `HookRun`, built from the events
+the harness driver recorded and the directory the agent worked in, with the
+attributes the legacy engine's `Run` gave the hooks that read it. That
+directory is one this process can open on the host, and is inside a container
+under `claude-code`, so there the skill is refused (`unsupported_entry_points`,
+`host=False`) rather than handed a `run` with nothing in it.
 
 **Not supported, and refused rather than approximated.**
-
-`check(run, case, ctx)` is handed the legacy engine's `Run` object and raises
-to fail a case. These engines have inspect's `TaskState`, which is a different
-thing with different attributes; passing one where the other is expected would
-fail inside somebody's skill with an error about their code.
 
 `setup_session(cache_dir)` is replaced by `prerequisites:` in
 `evals/machine.yml` (see `prerequisites.py`). It ran once, on the host, and
@@ -63,17 +67,22 @@ docstring cannot say what a function returns.
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import shutil
 import tempfile
 from pathlib import Path
 from types import ModuleType
+from typing import NamedTuple
 
 from .. import datasets, deadline
+from . import convert
 from ..datasets import Case
 
-# Entry points the legacy engine honoured that these engines cannot. Named
-# rather than inferred so the refusal can list them, and so adding support
-# later is a matter of removing a name.
+# Entry points the legacy engine honoured that these engines cannot, or cannot
+# on every engine: `check` is honoured on the host (`unsupported_entry_points`).
+# Named rather than inferred so the refusal can list them, and so adding support
+# later is a matter of removing a name, or of exempting it per engine as `check`
+# is.
 UNSUPPORTED = ("check", "setup_session")
 
 # Where a case's hook scratch directory is remembered. inspect's store is
@@ -148,7 +157,7 @@ def _discard_workspace() -> None:
     store().set(WORKSPACE_KEY, "")
 
 
-# The `ctx` dict each case's `setup` and `teardown` share, keyed by sample and
+# The `ctx` dict each case's `setup`, `teardown` and `check` share, keyed by sample and
 # epoch. Kept here rather than in inspect's store: the store is serialised into
 # the log, and what a hook parks in `ctx` -- a temp directory, the `PATH` it is
 # about to replace -- is its own business and has no place in a report.
@@ -160,7 +169,7 @@ def _key(state) -> tuple[str, int]:
 
 
 def _ctx_for(state) -> dict:
-    """This case's `ctx`: one dict, handed to `setup` and again to `teardown`.
+    """This case's `ctx`: one dict, handed to `setup`, `teardown` and `check`.
 
     The legacy engine passed `setup`, `teardown` and `check` the same per-case
     dict, so a hook could stash what it had changed in `setup` -- the temp
@@ -169,6 +178,228 @@ def _ctx_for(state) -> dict:
     leaves the change in place for the next case.
     """
     return _ctx.setdefault(_key(state), {})
+
+
+# What the retired engine's `Run` offered a hook besides data. Named so that a
+# hook ported from it is told what changed, not that an attribute is missing.
+_RETIRED = (
+    "evaluate", "logs_contains", "workspace_contains",
+    "expects", "expects_not", "judge_model",
+)
+
+
+class HookRun:
+    """What `check(run, case, ctx)` is handed: the agent's run.
+
+    Built from the events the harness driver recorded and the directory the
+    agent worked in. `workspace` is that directory and `result_text` is what the
+    CLI printed last. `logs` is the stream, one JSON event per line; `tool_names`,
+    `command_text` and `files` are what the agent called, ran and left behind.
+    The last four are worked out when a hook reads one, so a `check` that reads
+    none of them pays nothing for a large workspace. The dataset's
+    expectations and the judge grade the same run, so there is no `evaluate`:
+    `check` raises to add an expectation.
+    """
+
+    def __init__(self, events: list[dict], workspace: str) -> None:
+        self._events = events
+        self.workspace = Path(workspace)
+        self.result_text = ""
+        for event in events:
+            if event.get("type") == "result" and isinstance(event.get("result"), str):
+                self.result_text = event["result"]
+
+    def _walked(self) -> tuple[list[tuple[str, str]], list[str]]:
+        if not hasattr(self, "_walk_cache"):
+            from .. import agent
+
+            tool_uses: list[tuple[str, str]] = []
+            tool_results: list[str] = []
+            for event in self._events:
+                agent._walk(event, tool_uses, tool_results)
+            self._walk_cache = (tool_uses, tool_results)
+        return self._walk_cache
+
+    @property
+    def logs(self) -> str:
+        import json
+
+        return "\n".join(json.dumps(e, ensure_ascii=False) for e in self._events)
+
+    @property
+    def tool_names(self) -> set[str]:
+        return {name for name, _ in self._walked()[0] if name}
+
+    @property
+    def command_text(self) -> str:
+        tool_uses, tool_results = self._walked()
+        return "\n".join([inp for _, inp in tool_uses] + tool_results)
+
+    @property
+    def files(self) -> list[str]:
+        return sorted(
+            str(path.relative_to(self.workspace)).replace("\\", "/")
+            for path in self.workspace.rglob("*")
+            if path.is_file()
+            and not path.is_symlink()
+            and ".claude" not in path.relative_to(self.workspace).parts
+        )
+
+    def __getattr__(self, name: str):
+        if name in _RETIRED:
+            raise AttributeError(
+                f"run.{name} belonged to the retired engine's Run and does not "
+                "exist here; assert what you need in check(), or move it into "
+                "the dataset (docs/authoring-evals.md#evalshookspy)"
+            )
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+
+
+# The run each sample's agent produced, for `check`. Held outside inspect's
+# store for the reason `_ctx` is: it is a hook's input, not part of the log.
+# Recorded only for a sample whose task has a `check` (`convert.WANTS_RUN`) and
+# whose run completed, so routing and a skill with no `check`
+# pay for nothing and leave nothing behind. Taken by the scorer, and dropped
+# again in cleanup for a case that errors before it is scored.
+_runs: dict[tuple[str, int], HookRun] = {}
+
+# How much of a raised message a report carries, so a hook that asserts with
+# `run.logs` as its message does not put the whole stream in a step summary.
+MAX_DETAIL = 400
+
+
+class CheckOutcome(NamedTuple):
+    """One `check`'s result, as the scorer reports it.
+
+    `graded` False means nobody could tell: the hook could not be run, or broke
+    for a reason that says nothing about the skill. It reads as an error on the
+    attempt rather than a failed claim, as an unanswered judge does, so a hook
+    bug cannot manufacture a staleness verdict.
+    """
+
+    passed: bool
+    detail: str = ""
+    graded: bool = True
+
+
+# How long one `check` may run before it is abandoned and the case reported as
+# not gradable. A thread cannot be killed, so an abandoned hook keeps running.
+CHECK_TIMEOUT_S = 60
+
+def record_run(state, events: list[dict], workspace: str) -> None:
+    if not (getattr(state, "metadata", None) or {}).get(convert.WANTS_RUN):
+        return
+    _runs[_key(state)] = HookRun(events, workspace)
+
+
+def take_run(state) -> HookRun | None:
+    return _runs.pop(_key(state), None)
+
+
+def check_runner(module: ModuleType | None, cases: list[Case] | None = None):
+    """The skill's `check` as `(run, state) -> CheckOutcome`, or `None`.
+
+    The scorer takes this wrapper, never the hook's own function.
+
+    `check` fails a case by raising `AssertionError`, as it always did, and that
+    is one failed expectation carrying its message rather than the end of the
+    batch. Anything else it raises, and a run it was never given, is a check
+    that could not be graded (`CheckOutcome.graded`): the hook has a bug, or the
+    harness recorded no completed run, and passing a `check` nothing would be
+    grading a run that has not been looked at.
+    """
+    check = getattr(module, "check", None) if module is not None else None
+    if not callable(check):
+        return None
+    if inspect.iscoroutinefunction(check) or inspect.isgeneratorfunction(check) or (
+        inspect.isasyncgenfunction(check)
+    ):
+        # Found here, before any agent runs, rather than once per paid case.
+        raise SystemExit(
+            "error: evals/hooks.py check() must be a plain `def` that returns "
+            "normally; an async or generator function would never run"
+        )
+
+    def ungraded(detail: str) -> CheckOutcome:
+        return CheckOutcome(False, detail, graded=False)
+
+    def run_check(run: HookRun | None, state) -> CheckOutcome:
+        if run is None:
+            return ungraded(
+                "no completed run was recorded for the agent, so check() was not run"
+            )
+        try:
+            returned = check(run, _case_for(state, cases), _ctx_for(state))
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 -- raising is how check() fails
+            message = str(exc).strip()
+            if len(message) > MAX_DETAIL:
+                message = message[:MAX_DETAIL] + "..."
+            name = type(exc).__name__
+            text = f"{name}: {message}" if message else name
+            if isinstance(exc, AssertionError):
+                return CheckOutcome(False, text)
+            return ungraded(f"check() could not be run: {text}")
+        if (
+            inspect.isawaitable(returned)
+            or inspect.isgenerator(returned)
+            or inspect.isasyncgen(returned)
+        ):
+            # An `async def` or a generator behind a decorator: calling it ran
+            # nothing.
+            if hasattr(returned, "close"):
+                returned.close()
+            return ungraded(
+                "check() returned an awaitable or a generator; define it with `def`"
+            )
+        return CheckOutcome(True)
+
+    return run_check
+
+
+async def run_check_off_loop(run_check, run: HookRun | None, state) -> CheckOutcome:
+    """Call a `check_runner` result without stalling the event loop.
+
+    A hook is arbitrary code: it may shell out to a scoring script or read a
+    large tree, and inspect's time limits cannot interrupt synchronous code, so
+    run in the scorer it would freeze every other case. It runs in a daemon
+    thread instead and is given up on after `CHECK_TIMEOUT_S`. The executor
+    behind `asyncio.to_thread` is avoided: shutting it down waits for a hung
+    hook, so an abandoned one would hold the whole command open. A skill with a
+    `check` runs its cases one at a time (`runs_one_case_at_a_time`), so a hook
+    that was abandoned is the only one that can overlap the next case.
+    """
+    import asyncio
+    import threading
+
+    loop = asyncio.get_running_loop()
+    done: asyncio.Future = loop.create_future()
+
+    def deliver(outcome: CheckOutcome) -> None:
+        if not done.done():
+            done.set_result(outcome)
+
+    def work() -> None:
+        try:
+            outcome = run_check(run, state)
+        except BaseException as exc:  # noqa: BLE001 -- the loop is waiting on this thread
+            outcome = CheckOutcome(
+                False, f"check() raised {type(exc).__name__}", graded=False
+            )
+        try:
+            loop.call_soon_threadsafe(deliver, outcome)
+        except RuntimeError:  # the loop closed while an abandoned hook ran on
+            pass
+
+    threading.Thread(target=work, name="skillgauge-check", daemon=True).start()
+    try:
+        return await asyncio.wait_for(done, CHECK_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        return CheckOutcome(
+            False,
+            f"check() ran for more than {CHECK_TIMEOUT_S} seconds and was "
+            "abandoned; keep a check quick",
+            graded=False,
+        )
 
 
 def _discard_ctx(state) -> None:
@@ -224,12 +455,14 @@ def runs_one_case_at_a_time(module: ModuleType | None) -> bool:
     inspect runs a task's samples concurrently, so such a hook meets its
     neighbour's state, or raises because it noticed. Nothing here can tell a
     hook that touches shared state from one that does not, so a skill that ships
-    `setup` or `teardown` gets one case at a time unless the caller asked for a
-    positive number.
+    `setup`, `teardown` or `check` gets one case at a time unless the caller
+    asked for a positive number.
     """
     if module is None:
         return False
-    return any(callable(getattr(module, name, None)) for name in ("setup", "teardown"))
+    return any(
+        callable(getattr(module, name, None)) for name in ("setup", "teardown", "check")
+    )
 
 
 def max_samples(skill: str, concurrency: int, label: str) -> int:
@@ -245,24 +478,31 @@ def max_samples(skill: str, concurrency: int, label: str) -> int:
         return concurrency
     print(
         f"[{label}] {skill}: one case at a time, because its evals/hooks.py "
-        "defines setup or teardown, which run in this process and may share "
-        "state between cases",
+        "defines setup, teardown or check, which run in this process and may "
+        "share state between cases",
         flush=True,
     )
     return 1
 
 
-def unsupported_entry_points(module: ModuleType | None) -> list[str]:
+def unsupported_entry_points(
+    module: ModuleType | None, *, host: bool = False
+) -> list[str]:
     """Which of `UNSUPPORTED` this module actually defines.
 
-    Pure, and the whole of the refusal rule: a hook that defines neither runs
-    here unchanged, and one that defines either is refused by name rather than
-    by the file existing. The old guard refused any skill that shipped a hook
+    `host` is true for the engine that runs the agent on this machine, where
+    `check` is supported: the directory the agent worked in is one this process
+    can read. Under a container engine it is not, so `check` stays refused.
+
+    Pure, and the whole of the refusal rule: a hook that defines none of them
+    runs here unchanged, and one that defines any is refused by name rather than
+    by the file existing -- except `check`, which `host` lets through. The old guard refused any skill that shipped a hook
     at all, which grounded a skill whose hook this engine could have run.
     """
     if module is None:
         return []
-    return [name for name in UNSUPPORTED if callable(getattr(module, name, None))]
+    refused = tuple(name for name in UNSUPPORTED if not (host and name == "check"))
+    return [name for name in refused if callable(getattr(module, name, None))]
 
 
 def _returned_template_vars(result: object, skill: str) -> None:
@@ -320,7 +560,8 @@ def setup_solver(
 def cleanup_fn(
     module: ModuleType | None, skill: str, cases: list[Case] | None = None
 ):
-    """`Task.cleanup` for this skill's hook, or `None` if it has no `teardown`.
+    """`Task.cleanup` for this skill's hook, or `None` if it defines none of
+    `setup`, `teardown` and `check`.
 
     Returned rather than wrapped in a solver because inspect runs `cleanup` in
     a `finally` under a shielded cancel scope, and a solver would not run at
@@ -330,15 +571,19 @@ def cleanup_fn(
     scratch directory is created on demand, so `teardown` gets a real one
     either way, and it is removed afterwards rather than left behind.
 
-    Also returned for a hook with `setup` and no `teardown`, where it only
-    removes the directory. `setup` is handed a real path now, so something has
-    to delete it; without this a run of N cases left N temp directories on the
-    runner, which on a shared one is a leak that outlives the job.
+    Also returned for a hook with `check` and nothing else, where it drops the
+    case's `ctx` and its recorded run; and for a hook with `setup` and no
+    `teardown`, where it only removes the directory. `setup` is handed a real
+    path now, so something has to delete it; without this a run of N cases left
+    N temp directories on the runner, which on a shared one is a leak that
+    outlives the job.
     """
     if module is None:
         return None
     teardown = getattr(module, "teardown", None)
-    if not callable(teardown) and not callable(getattr(module, "setup", None)):
+    if not any(
+        callable(getattr(module, name, None)) for name in ("setup", "teardown", "check")
+    ):
         return None
 
     async def _cleanup(state) -> None:
@@ -348,5 +593,6 @@ def cleanup_fn(
         finally:
             _discard_workspace()
             _discard_ctx(state)
+            _runs.pop(_key(state), None)
 
     return _cleanup

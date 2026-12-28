@@ -255,6 +255,7 @@ running an external scoring script. Every function is optional:
 ```python
 def setup(workspace, case, ctx): ...     # before each case
 def teardown(workspace, case, ctx): ...  # after it, even if the agent blew up
+def check(run, case, ctx): ...           # after the agent, on the host engine only
 ```
 
 `teardown` runs even when the agent itself blew up: it is wired to inspect's
@@ -268,13 +269,13 @@ which `sources.resolve` does when it cannot find a checkout. Keep a teardown
 quick if it is load-bearing: every in-flight case's teardown shares that
 120-second reserve.
 
-The three arguments:
+`setup` and `teardown` take three arguments (`check`'s are described below):
 
 | | |
 |---|---|
 | `workspace` | A fresh per-case directory **on the host**, removed after `teardown`. Yours to write in. |
 | `case` | The `Case` being run — `case.id`, `case.prompt`, and the rest of the dataset row. |
-| `ctx` | One dict per case, handed to `setup` and again to `teardown`, so a hook can park what it changed in the first and undo it in the second. It starts empty, and `teardown` can receive it empty or partly filled if `setup` raised or the case was cancelled first, so read it with `.get`. |
+| `ctx` | One dict per case, handed to `setup`, `teardown` and `check`, so a hook can park what it changed in the first and undo it in the second. It starts empty, and `teardown` can receive it empty or partly filled if `setup` raised or the case was cancelled first, so read it with `.get`. |
 
 `workspace` is on the host under every engine, including `claude-code`, where
 the agent itself works inside a container. It is scratch space for the hook's
@@ -287,9 +288,9 @@ An exception raised by `teardown` is logged by inspect as a warning and does not
 fail the case, so a teardown that must not fail silently should catch and
 report its own errors.
 
-**A skill that defines `setup` or `teardown` runs one case at a time**, on both
-engines, and the run prints a line saying so. Both entry points run in the
-grading process, and the retired engine ran them for one case at a time, so
+**A skill that defines `setup`, `teardown` or `check` runs one case at a time**,
+and the run prints a line saying so. These entry points run in
+the grading process, and the retired engine ran them for one case at a time, so
 a hook that prepends to `PATH`, sets an environment variable or stops a shared
 container acts on every case in flight; on the host engine an agent that
 starts while an earlier case's change is still in place inherits it.
@@ -299,12 +300,82 @@ longer, so budget `--timeout` for the cases one after another.
 `staleness --concurrency N`, with N above zero, overrides the rule where you
 know the hook is safe to overlap; the other commands have no such flag.
 
-**Two entry points are no longer supported**, and a skill that defines either
-is refused rather than having it silently skipped:
+`check` runs after the agent has finished, on the host engine only, and the
+command refuses a skill that defines it under the sandbox engine (see below). It
+fails a case by raising `AssertionError`, which `assert` does: that is one failed
+expectation named `evals/hooks.py check()` in the report, carrying the message.
+Python run with `-O` strips `assert`, and a `check` that relies on it then
+passes, so raise `AssertionError` yourself if you run skillgauge that way.
+
+Anything else it raises, a `SystemExit` included, means the hook itself could not
+run, so the case is reported as not gradable and left out of a `staleness`
+verdict instead of counting against the skill. That includes a read of something
+the agent was meant to produce: a missing file, malformed JSON or a decoding
+error raises something other than `AssertionError`, so test for it and `assert`
+rather than letting it raise. A run that did not finish is not given to `check` and is reported the same way. Its return value is
+ignored, so `return False` passes, and it has to be a plain `def`: an `async
+def` or a generator is refused before any case runs.
+
+```python
+def check(run, case, ctx):
+    report = run.workspace / "report.md"
+    assert report.exists(), "no report.md in the workspace"
+    text = report.read_text(encoding="utf-8", errors="replace")
+    assert "GPU" in text, "report.md never mentions the GPU"
+```
+
+Use `check` for what a dataset expectation cannot say, such as what a file
+contains or how many times something happened, and keep everything else in the
+dataset. It runs for every case of the skill that the dataset grades, so branch
+on `case.id` for one that should not be checked; one that returns normally
+counts as passed. A case still needs at least one expectation in the dataset to
+be run at all; a `check` on its own does not make it gradable.
+
+`check` runs in a daemon thread and is given up on after 60 seconds, when the
+case is reported as not gradable. A thread cannot be stopped, so the hook keeps
+running and may overlap the next case, and it should bound its own subprocesses:
+keep it quick. It runs before the dataset's `files_exist` is read, against the
+same directory, so it should only read. What is in `run.workspace` was written by
+the agent and is not to be trusted: do not import, execute or `eval` it, and do
+not follow its symlinks. The exception's message goes into the report, cut at
+400 characters in the stored report (the behavioral table shows 160), so do not
+echo secrets from `run.command_text` or `run.logs` into it.
+
+`run` has:
+
+| | |
+|---|---|
+| `workspace` | A `Path` to the directory the agent worked in. This is not the `workspace` argument of `setup`, which is host scratch space for the hook: a file `setup` writes there is not in `run.workspace`. |
+| `result_text` | The CLI's closing answer; empty if the closing event carried none. |
+| `logs` | The harness's event stream, one JSON event per line, in skillgauge's own event shape (see [harnesses](harnesses.md#the-canonical-event-form)). Another harness may record less than Claude Code does: the Copilot harness keeps only the final message as the answer, not the agent's earlier prose. |
+| `tool_names` | A set of the names of the tools the agent called, as the harness names them: `Bash` under Claude Code, something else under another harness, so a check on a tool's name can pass without looking when a different harness runs. |
+| `command_text` | The tool calls' inputs, then the tool results, as one string. Inputs are JSON-encoded, so a command containing a quote appears with it escaped, and results include whatever the agent read, so a string you look for may be in a file it only opened. |
+| `files` | Everything in `workspace`, relative to it, including files a case's dataset put there and anything the agent wrote; anything under a `.claude` directory is left out. |
+
+`logs`, `tool_names`, `command_text` and `files` are worked out each time a
+hook reads one. The retired engine's `Run` also had `evaluate`,
+`logs_contains`, `workspace_contains`, `expects`, `expects_not` and
+`judge_model`; reading one raises an error that says so. The dataset's
+expectations and the judge grade the same run, so assert what you need in
+`check`, or in the dataset.
+
+Under `staleness`, `check` runs on both halves and counts as one of the case's
+claims about the skill, like `files_exist`: it has to hold with the skill, and a
+`check` that holds without it earns the skill nothing. A `check` that is really
+a guard rail, true on both halves, belongs in `unexpected_behavior` instead. A
+case that only forbids things gains a claim from a `check`, even one that
+returns without asserting anything for it.
+
+Under the sandbox engine the agent's directory is inside a container, and the
+run records no event stream for `run` to be built from, so a skill that defines
+`check` is refused there; run it on the host engine, or move what it asserts
+into the dataset.
+
+**One entry point is no longer supported**, and a skill that defines it is
+refused rather than having it silently skipped:
 
 ```python
 def setup_session(cache_dir): ...     # NOT supported
-def check(run, case, ctx): ...        # NOT supported
 ```
 
 `setup_session` is replaced by [prerequisites](#prerequisites). It ran once,
@@ -314,10 +385,8 @@ environment a second time for the container, and the two descriptions
 drifted. Its `{placeholder}` return value has no replacement: nothing used it.
 Put such values in the dataset instead.
 
-`check` was handed the retired engine's `Run` object. The engines here have
-inspect's `TaskState`, which is a different thing with different attributes.
-Move what it asserted into the dataset. A `setup` that *returns* placeholders
-is refused at runtime, because prompts are built before any hook runs.
+A `setup` that *returns* placeholders is refused at runtime, because prompts
+are built before any hook runs.
 
 Keep prompts and expectations in the dataset even when you use hooks, so what
 is being asserted stays readable without opening Python.

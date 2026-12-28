@@ -127,6 +127,10 @@ def build_task(
     # scope, so teardown still happens when the agent raises -- which is the
     # property a hook that removes containers exists for.
     hook = hooks.load(skill)
+    check = hooks.check_runner(hook, cases)
+    if check is not None:
+        for sample in samples:
+            sample.metadata[convert.WANTS_RUN] = True
 
     bound = deadline.active()
     return Task(
@@ -136,7 +140,7 @@ def build_task(
         setup=hooks.setup_solver(hook, skill, cases),
         solver=solver_factory(skill_dir, dict(env or {})),
         cleanup=hooks.cleanup_fn(hook, skill, cases),
-        scorer=scorers.expectations(complete),
+        scorer=scorers.expectations(complete, check),
         sandbox=sandbox_spec.for_skill(skill),
         # The limit belongs to what drives the agent, not to the inspect model:
         # a harness whose agent is a subprocess hands inspect a placeholder
@@ -674,6 +678,9 @@ def _outcomes(log, skill: str, cases: list[Case]) -> list[BehaviorOutcome]:
         case_id = str(sample.id)
         checks: list[dict] = []
         error: str | None = None
+        # An error that is only a hook `check` that could not run: its text is
+        # the hook's, so the provider heuristic must not read it.
+        from_check = False
 
         for score in (sample.scores or {}).values():
             checks.extend((score.metadata or {}).get(scorers.CHECKS, []))
@@ -693,6 +700,7 @@ def _outcomes(log, skill: str, cases: list[Case]) -> list[BehaviorOutcome]:
         elif not checks:
             error = "case has no behavioral assertions to grade"
         elif ungraded := [c for c in checks if not scorers.graded(c)]:
+            from_check = all(c.get("kind") == "check" for c in ungraded)
             # One check nobody could grade makes the whole attempt
             # unanswerable rather than partly answered: a side passes only by
             # meeting *every* positive claim, so a claim with no verdict
@@ -716,7 +724,7 @@ def _outcomes(log, skill: str, cases: list[Case]) -> list[BehaviorOutcome]:
                 elapsed_s=round(getattr(sample, "total_time", None) or 0.0, 2),
                 checks=checks,
                 error=error,
-                degraded=_is_outage(sample.error, error),
+                degraded=(not from_check) and _is_outage(sample.error, error),
                 activated=activated,
                 contaminated=contaminated,
                 # Which repeat this is, where `--attempts` asked for several.
@@ -850,7 +858,7 @@ def run(
 
     `concurrency` caps how many cases are in flight at once; 0 leaves
     inspect's own default alone, except for a skill whose `evals/hooks.py`
-    defines `setup` or `teardown`, which runs one case at a time (see
+    defines `setup`, `teardown` or `check`, which runs one case at a time (see
     `hooks.max_samples`). Not raised by default: the agents these legs drive
     hold real sandboxes and real rate limits, and a default that multiplied
     either would be a change to every existing command rather than an option on

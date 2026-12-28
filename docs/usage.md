@@ -314,7 +314,7 @@ on the machine joins the baseline, and a case one of them solves there is
 reported as a case the skill under test was not needed for. A plain `claude
 login` is enough for `behavioral` and is not enough here. `--engine
 claude-code` needs no key for this, since its guest has no user-level skills
-at all.
+at all, but it cannot run a skill whose `evals/hooks.py` defines `check`.
 
 The report leads with what each half cost, because that is the cheaper
 question and often the more useful answer. An agent holding the skill goes
@@ -345,7 +345,7 @@ Then the verdicts. Three, and an error state:
 | `earns_it` | passed with the skill, failed without it -- the case discriminates |
 | `harmful` | failed with the skill, passed without it -- the skill steered the agent wrong |
 | `no_signal` | came out the same both ways |
-| `ungraded` | nothing could be concluded: every attempt errored on one side or both, a grader never answered, a case was missing from a side, or the baseline was not the empty room it claimed to be |
+| `ungraded` | nothing could be concluded: every attempt errored on one side or both, a grader never answered (a judge, or a hook `check` that could not run), a case was missing from a side, or the baseline was not the empty room it claimed to be |
 
 Three rather than more. Earlier versions split out whether the skill fired,
 whether a case claimed anything positive at all, and whether a shared failure
@@ -360,7 +360,8 @@ uses: installing a skill does not make an agent use it, and "installed and the
 outcome differed" is a weaker claim than "the skill fired and the outcome
 differed". A case that moved without the skill firing is still `earns_it` --
 the outcome did differ -- but it is counted and flagged above the case table,
-so the headline share can be discounted by a reader who cares. Guard rails,
+so the headline share can be discounted by a reader who cares. A hook's
+`check` counts as one of a case's claims, like `files_exist`. Guard rails,
 `unexpected_behavior`, are kept out of the verdict entirely, since a good one
 holds whether or not the skill is installed; they are counted on their own,
 and in both directions. A guard broken *with* the skill installed is the
@@ -400,7 +401,7 @@ without it explores. Three flags decide what a run costs.
 | --- | --- | --- |
 | `--attempts N` | 1 | Run every case N times on each side. Costs N times as much. A side counts as having passed when **any** of its attempts did, so a higher N is a harder question rather than a steadier reading of the same one: `earns_it` at three attempts needs the baseline to have failed all three times, and a baseline that passes once in three takes the case to `no_signal`. Verdicts compare with verdicts from runs at the same N, not across different ones. What you gain is the counts printed beside each verdict: `3/3` against `0/3` is a result, `3/3` against `1/3` is a baseline that managed it once, and `2/3` against `1/3` is two sides that both disagreed with themselves. The advice column calls that last one out rather than letting it read as a dead case. |
 | `--max-cases N` | every case | Grade only the first N cases of each selected skill, after `--only` and `--extended` have chosen them. Both sides run the same N, and the report says the run did not cover the whole suite. |
-| `--concurrency N` | inspect's default | How many cases may be in flight at once. Where the wall clock goes on the baseline half. Raise it as far as the engine's sandboxes and the model's rate limits allow. A skill whose `evals/hooks.py` defines `setup` or `teardown` runs one case at a time unless a value above 0 is given; see [Authoring evals](authoring-evals.md#evalshookspy). |
+| `--concurrency N` | inspect's default | How many cases may be in flight at once. Where the wall clock goes on the baseline half. Raise it as far as the engine's sandboxes and the model's rate limits allow. A skill whose `evals/hooks.py` defines `setup`, `teardown` or `check` runs one case at a time unless a value above 0 is given; see [Authoring evals](authoring-evals.md#evalshookspy). |
 
 Budget more wall clock than a `behavioral` run of the same cases, and more
 than double it. `--timeout` defaults to twice what the single-pass commands
@@ -425,7 +426,9 @@ costs, which is why no workflow runs it for you.
 
 Two choices decide what runs the cases, and they are separate: `--engine` is
 *where* the agent runs, and `--harness` is *which* agent. The dataset and the
-reports are identical whichever you pick.
+reports are identical whichever you pick, except that `behavioral` and
+`staleness` refuse a skill whose `evals/hooks.py` defines `check` under
+`--engine sandbox`.
 
 | `--engine` | Where it runs | Needs |
 | --- | --- | --- |

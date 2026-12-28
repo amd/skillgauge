@@ -4347,13 +4347,16 @@ class TestWhichHookEntryPointsSurvive(unittest.TestCase):
         for state in (a, b, State("a", epoch=2)):
             engine_hooks._discard_ctx(state)
 
-    def test_only_a_setup_or_teardown_makes_a_skill_run_serially(self) -> None:
+    def test_only_setup_teardown_or_check_makes_a_skill_run_serially(self) -> None:
         self.assertFalse(engine_hooks.runs_one_case_at_a_time(None))
         self.assertFalse(engine_hooks.runs_one_case_at_a_time(self.module("x = 1\n")))
         self.assertTrue(engine_hooks.runs_one_case_at_a_time(
             self.module("def setup(w, c, x): pass\n")))
         self.assertTrue(engine_hooks.runs_one_case_at_a_time(
             self.module("def teardown(w, c, x): pass\n")))
+        # `check` is user code in this process as well, so it serialises too.
+        self.assertTrue(engine_hooks.runs_one_case_at_a_time(
+            self.module("def check(r, c, x): pass\n")))
 
     def test_a_setup_that_returns_template_vars_is_refused(self) -> None:
         # Dropping them would leave `{placeholder}` in the prompt the agent is
@@ -4380,10 +4383,10 @@ class TestHooksRunOrTheRunStops(unittest.TestCase):
     `finally` under a shielded cancel scope, so teardown still happens when
     the agent raises.
 
-    `check` and `setup_session` do not. `check` is handed the legacy engine's
-    `Run` object and these engines have inspect's `TaskState`; `setup_session`
-    is replaced by `prerequisites:` in machine.yml, which every engine applies.
-    Both are refused rather than skipped, because skipping leaves
+    `setup_session` does not, and `check` only on the host engine: its `run`
+    is read from the agent's working directory, which a container hides.
+    `setup_session` is replaced by `prerequisites:` in machine.yml, which every
+    engine applies. They are refused rather than skipped, because skipping leaves
     no trace: the case is graded as though the hook had run, and the failure
     surfaces later as a skill that mysteriously does not work on this runner.
 
@@ -4419,11 +4422,22 @@ class TestHooksRunOrTheRunStops(unittest.TestCase):
             hooks="def check(run, case, ctx):\n    pass\n",
         )
         with self.assertRaises(SystemExit) as caught:
-            self.refuse("claude-code-no-sandbox", ["checked"])
+            self.refuse("claude-code", ["checked"])
         message = str(caught.exception)
         self.assertIn("checked", message)
-        self.assertIn("check", message)
-        self.assertIn("setup", message)  # says what IS supported
+        self.assertRegex(message, r"checked: .*hooks\.py defines check\b")
+        self.assertIn("`setup` and `teardown` are supported", message)
+        self.assertIn("--engine host", message)  # and where `check` is
+
+    def test_a_check_hook_runs_on_the_host_engine(self) -> None:
+        # On the host the agent's working directory is one this process can
+        # open, which is what `check` reads.
+        self.repo.skill(
+            "checked",
+            dataset=tier0_dataset("checked"),
+            hooks="def check(run, case, ctx):\n    pass\n",
+        )
+        self.assertIsNone(self.refuse("claude-code-no-sandbox", ["checked"]))
 
     def test_a_setup_session_hook_is_refused_by_name(self) -> None:
         self.repo.skill(
@@ -4461,14 +4475,14 @@ class TestHooksRunOrTheRunStops(unittest.TestCase):
 
     def test_every_engine_refuses_what_it_cannot_honour(self) -> None:
         self.repo.skill(
-            "checked",
-            dataset=tier0_dataset("checked"),
-            hooks="def check(run, case, ctx):\n    pass\n",
+            "sessioned",
+            dataset=tier0_dataset("sessioned"),
+            hooks="def setup_session(cache_dir):\n    return {}\n",
         )
         for engine in cli.ENGINES:
             with self.subTest(engine=engine):
                 with self.assertRaises(SystemExit):
-                    self.refuse(engine, ["checked"])
+                    self.refuse(engine, ["sessioned"])
 
     def test_both_engines_wire_the_hook_into_their_task(self) -> None:
         # The other half: refusing the unsupported ones is only correct if the
@@ -6094,6 +6108,30 @@ class TestAnUngradedCheckIsAnErrorNotAFailure(unittest.TestCase):
         self.assertIn("could not be graded", outcome.error or "")
         self.assertFalse(outcome.passed)
 
+    def test_a_hook_that_could_not_run_is_not_a_provider_outage(self) -> None:
+        # The hook's own message can say anything -- "timed out", "503" -- and
+        # the heuristic that reads provider failures must not be handed it.
+        log = self._log([
+            {"kind": "check", "expectation": "evals/hooks.py check()",
+             "passed": False, "graded": False,
+             "detail": "check() could not be run: TimeoutError: 503 gateway timed out"},
+        ])
+        outcome = engine_behavioral._outcomes(log, "alpha", [self._case("c1")])[0]
+        self.assertIn("could not be graded", outcome.error or "")
+        self.assertFalse(outcome.degraded)
+
+    def test_a_judge_that_could_not_answer_can_still_read_as_an_outage(self) -> None:
+        # The exemption is for the hook alone: a judge that failed with provider
+        # wording still counts, even alongside a hook that could not run.
+        log = self._log([
+            {"kind": "check", "expectation": "evals/hooks.py check()",
+             "passed": False, "graded": False, "detail": "check() ran too long"},
+            {"kind": "expected_behavior", "expectation": "e", "passed": False,
+             "graded": False, "detail": "503 service unavailable from the gateway"},
+        ])
+        outcome = engine_behavioral._outcomes(log, "alpha", [self._case("c1")])[0]
+        self.assertTrue(outcome.degraded)
+
     def test_an_ordinary_failure_is_still_a_failure(self) -> None:
         # The other direction, and the one a careless fix breaks: a case that
         # genuinely failed its expectation must stay a failure, not become an
@@ -6349,6 +6387,344 @@ class TestTheHookContractSurvivedTheMigration(unittest.TestCase):
         # Gone afterwards, so the next case with this id starts empty.
         self.assertEqual(engine_hooks._ctx_for(state), {})
         engine_hooks._discard_ctx(state)
+
+    def test_check_gets_a_run_built_from_the_recorded_events(self) -> None:
+        import tempfile
+
+        events = [
+            {"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "t1", "name": "Bash",
+                 "input": {"command": "rocm-smi"}}]}},
+            {"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "GPU[0]"}]}},
+            {"type": "result", "result": "done"},
+        ]
+        with tempfile.TemporaryDirectory() as room:
+            (Path(room) / "out").mkdir()
+            (Path(room) / "out" / "a.txt").write_text("x")
+            (Path(room) / ".claude").mkdir()
+            (Path(room) / ".claude" / "skip.txt").write_text("x")
+            run = engine_hooks.HookRun(events, room)
+            self.assertEqual(run.result_text, "done")
+            self.assertIn("Bash", run.tool_names)
+            self.assertIn("rocm-smi", run.command_text)
+            self.assertIn("GPU[0]", run.command_text)
+            self.assertEqual(run.files, ["out/a.txt"])
+            self.assertEqual(len(run.logs.splitlines()), 3)
+
+    def test_a_check_that_raises_is_one_failed_expectation(self) -> None:
+        import types
+
+        def check(run, case, ctx):
+            raise AssertionError("no log of the install")
+
+        module = types.ModuleType("hooks_check")
+        module.check = check
+        state = types.SimpleNamespace(sample_id="k1", epoch=1, metadata={})
+        run_check = engine_hooks.check_runner(module, [])
+        self.assertEqual(
+            run_check(object(), state),
+            engine_hooks.CheckOutcome(False, "AssertionError: no log of the install"),
+        )
+        # No run to look at is nobody's failure: ungraded, not a failed claim.
+        self.assertEqual(
+            run_check(None, state),
+            engine_hooks.CheckOutcome(
+                False,
+                "no completed run was recorded for the agent, so check() was not run",
+                graded=False,
+            ),
+        )
+        module.check = lambda run, case, ctx: None
+        self.assertEqual(
+            engine_hooks.check_runner(module, [])(object(), state),
+            engine_hooks.CheckOutcome(True),
+        )
+        # Raising is the only way to fail: a returned value is ignored.
+        module.check = lambda run, case, ctx: False
+        self.assertEqual(
+            engine_hooks.check_runner(module, [])(object(), state),
+            engine_hooks.CheckOutcome(True),
+        )
+        self.assertIsNone(engine_hooks.check_runner(types.ModuleType("none"), []))
+        engine_hooks._discard_ctx(state)
+
+    def test_check_and_teardown_see_the_same_ctx_and_the_run_is_taken_once(self) -> None:
+        import asyncio
+        import types
+
+        seen: dict = {}
+        torn: dict = {}
+        module = types.ModuleType("hooks_run")
+        module.setup = lambda w, c, ctx: ctx.update(parked=True)
+        module.check = lambda run, c, ctx: seen.update(ctx) or ctx.update(checked=True)
+        module.teardown = lambda w, c, ctx: torn.update(ctx)
+        state = types.SimpleNamespace(sample_id="k2", epoch=1, metadata={})
+        asyncio.run(engine_hooks.setup_solver(module, "alpha", [])(state, None))
+        engine_hooks._runs[engine_hooks._key(state)] = "a run"
+        run = engine_hooks.take_run(state)
+        self.assertEqual(run, "a run")
+        self.assertIsNone(engine_hooks.take_run(state))
+        engine_hooks.check_runner(module, [])(run, state)
+        self.assertEqual(seen, {"parked": True})
+        asyncio.run(engine_hooks.cleanup_fn(module, "alpha", [])(state))
+        self.assertEqual(torn, {"parked": True, "checked": True})
+
+    def test_a_check_only_skill_leaves_no_ctx_or_run_behind(self) -> None:
+        # No `setup` or `teardown`, so nothing else would drop them: a second
+        # eval in the process with the same sample id would be handed the first
+        # one's `ctx`.
+        import asyncio
+        import types
+
+        module = types.ModuleType("hooks_check_only")
+        module.check = lambda run, case, ctx: ctx.update(seen=True)
+        state = types.SimpleNamespace(sample_id="k4", epoch=1, metadata={})
+        cleanup = engine_hooks.cleanup_fn(module, "alpha", [])
+        self.assertIsNotNone(cleanup)
+        engine_hooks.check_runner(module, [])(object(), state)
+        engine_hooks._runs[engine_hooks._key(state)] = "orphan"
+        asyncio.run(cleanup(state))
+        self.assertEqual(engine_hooks._ctx_for(state), {})
+        self.assertNotIn(engine_hooks._key(state), engine_hooks._runs)
+        engine_hooks._discard_ctx(state)
+
+    def test_a_check_cannot_swallow_a_keyboard_interrupt(self) -> None:
+        # A Ctrl-C is not a failed case, and a hook must not be able to turn one
+        # into one.
+        def check(run, case, ctx):
+            raise KeyboardInterrupt()
+
+        module = types.ModuleType("hooks_interrupted")
+        module.check = check
+        state = types.SimpleNamespace(sample_id="k10", epoch=1, metadata={})
+        with self.assertRaises(KeyboardInterrupt):
+            engine_hooks.check_runner(module, [])(object(), state)
+        engine_hooks._discard_ctx(state)
+
+    def test_a_decorated_async_check_fails_rather_than_passing_unawaited(self) -> None:
+        import functools
+
+        async def real(run, case, ctx):
+            raise AssertionError("never runs")
+
+        @functools.wraps(real)
+        def check(run, case, ctx):
+            return real(run, case, ctx)
+
+        module = types.ModuleType("hooks_wrapped_async")
+        module.check = check
+        state = types.SimpleNamespace(sample_id="k11", epoch=1, metadata={})
+        passed, detail, graded = engine_hooks.check_runner(module, [])(object(), state)
+        self.assertFalse(passed)
+        self.assertFalse(graded)
+        self.assertIn("awaitable", detail)
+        engine_hooks._discard_ctx(state)
+
+    def test_a_bare_assert_names_the_exception_once(self) -> None:
+        def check(run, case, ctx):
+            assert False
+
+        module = types.ModuleType("hooks_bare_assert")
+        module.check = check
+        state = types.SimpleNamespace(sample_id="k12", epoch=1, metadata={})
+        self.assertEqual(
+            engine_hooks.check_runner(module, [])(object(), state),
+            engine_hooks.CheckOutcome(False, "AssertionError"),
+        )
+        engine_hooks._discard_ctx(state)
+
+    def test_an_async_check_is_refused_before_any_agent_runs(self) -> None:
+        async def check(run, case, ctx):
+            raise AssertionError("never runs")
+
+        module = types.ModuleType("hooks_async_check")
+        module.check = check
+        with self.assertRaises(SystemExit) as caught:
+            engine_hooks.check_runner(module, [])
+        self.assertIn("async", str(caught.exception))
+
+    def test_a_generator_check_is_refused_before_any_agent_runs(self) -> None:
+        def check(run, case, ctx):
+            assert False, "never runs"
+            yield
+
+        module = types.ModuleType("hooks_generator_check")
+        module.check = check
+        with self.assertRaises(SystemExit) as caught:
+            engine_hooks.check_runner(module, [])
+        self.assertIn("generator", str(caught.exception))
+
+    def test_a_decorated_generator_check_fails_rather_than_passing_unrun(self) -> None:
+        import functools
+
+        def real(run, case, ctx):
+            assert False, "never runs"
+            yield
+
+        @functools.wraps(real)
+        def check(run, case, ctx):
+            return real(run, case, ctx)
+
+        module = types.ModuleType("hooks_wrapped_generator")
+        module.check = check
+        state = types.SimpleNamespace(sample_id="k15", epoch=1, metadata={})
+        outcome = engine_hooks.check_runner(module, [])(object(), state)
+        self.assertFalse(outcome.passed)
+        self.assertFalse(outcome.graded)
+        engine_hooks._discard_ctx(state)
+
+    def test_a_check_that_raises_a_base_exception_is_reported_not_awaited_forever(self) -> None:
+        # Anything outside `Exception` ends the worker thread; the loop would
+        # otherwise wait out the whole timeout and call the hook abandoned.
+        def check(run, case, ctx):
+            raise asyncio.CancelledError()
+
+        started = time.monotonic()
+        [outcome] = self._off_loop([check], CHECK_TIMEOUT_S=30)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertFalse(outcome.graded)
+        self.assertIn("CancelledError", outcome.detail)
+
+    def test_a_long_message_is_capped_in_the_report(self) -> None:
+        def check(run, case, ctx):
+            raise AssertionError("x" * 5000)
+
+        module = types.ModuleType("hooks_long_check")
+        module.check = check
+        state = types.SimpleNamespace(sample_id="k9", epoch=1, metadata={})
+        _, detail, _ = engine_hooks.check_runner(module, [])(object(), state)
+        self.assertEqual(len(detail), len("AssertionError: ") + 400 + len("..."))
+        engine_hooks._discard_ctx(state)
+
+    def test_a_check_that_exits_fails_its_case_and_not_the_batch(self) -> None:
+        import types
+
+        def check(run, case, ctx):
+            raise SystemExit("error: no checkout to grade against")
+
+        module = types.ModuleType("hooks_exit_check")
+        module.check = check
+        state = types.SimpleNamespace(sample_id="k5", epoch=1, metadata={})
+        passed, detail, graded = engine_hooks.check_runner(module, [])(object(), state)
+        self.assertFalse(passed)
+        self.assertFalse(graded, "an environment error says nothing about the skill")
+        self.assertIn("no checkout to grade against", detail)
+        engine_hooks._discard_ctx(state)
+
+    def _off_loop(self, checks, **patches):
+        """Run each `check` through `run_check_off_loop` on one loop, together."""
+        import asyncio
+
+        runners = []
+        for i, body in enumerate(checks):
+            module = types.ModuleType(f"hooks_off_loop_{i}")
+            module.check = body
+            runners.append(engine_hooks.check_runner(module, []))
+        state = types.SimpleNamespace(sample_id="k14", epoch=1, metadata={})
+
+        async def go():
+            return await asyncio.gather(*(
+                engine_hooks.run_check_off_loop(r, object(), state) for r in runners
+            ))
+
+        with mock.patch.multiple(engine_hooks, MAX_DETAIL=engine_hooks.MAX_DETAIL, **patches):
+            results = asyncio.run(go())
+        engine_hooks._discard_ctx(state)
+        return results
+
+    def test_a_check_does_not_run_on_the_event_loop_thread(self) -> None:
+        import threading
+
+        seen = []
+        self._off_loop([lambda run, case, ctx: seen.append(threading.current_thread())])
+        self.assertEqual(len(seen), 1)
+        self.assertIsNot(seen[0], threading.main_thread())
+
+    def test_a_check_that_runs_too_long_is_abandoned_not_failed(self) -> None:
+        import time
+
+        def check(run, case, ctx):
+            time.sleep(0.5)
+
+        [outcome] = self._off_loop([check], CHECK_TIMEOUT_S=0.05)
+        self.assertFalse(outcome.passed)
+        self.assertFalse(outcome.graded)
+        self.assertIn("abandoned", outcome.detail)
+
+    def test_only_an_assertion_is_a_failed_claim(self) -> None:
+        # Anything else a hook raises is the hook's own bug or its environment,
+        # and must not read as the skill failing: under staleness it would
+        # manufacture a verdict from a hook that never got to look.
+        state = types.SimpleNamespace(sample_id="k13", epoch=1, metadata={})
+        for exc, graded in (
+            (AssertionError("no report"), True),
+            (KeyError("report"), False),
+            (AttributeError("x"), False),
+            (ImportError("no module"), False),
+        ):
+            def check(run, case, ctx, exc=exc):
+                raise exc
+
+            module = types.ModuleType("hooks_kinds")
+            module.check = check
+            with self.subTest(exc=type(exc).__name__):
+                outcome = engine_hooks.check_runner(module, [])(object(), state)
+                self.assertFalse(outcome.passed)
+                self.assertEqual(outcome.graded, graded)
+        engine_hooks._discard_ctx(state)
+
+    def test_a_hook_ported_from_the_retired_run_is_told_what_changed(self) -> None:
+        run = engine_hooks.HookRun([], tempfile.gettempdir())
+        for name in ("expects", "logs_contains", "evaluate", "judge_model"):
+            with self.subTest(name=name):
+                with self.assertRaises(AttributeError) as caught:
+                    getattr(run, name)
+                self.assertIn("retired engine", str(caught.exception))
+        with self.assertRaises(AttributeError) as caught:
+            run.something_else
+        self.assertNotIn("retired", str(caught.exception))
+
+    def test_the_workspace_is_not_walked_until_a_hook_reads_files(self) -> None:
+        # A hook that reads none of `files` must not pay for walking a large
+        # workspace, nor have a walk that fails error the sample.
+        walked = []
+
+        def rglob(self, pattern):
+            walked.append(pattern)
+            return iter(())
+
+        with mock.patch.object(Path, "rglob", rglob):
+            run = engine_hooks.HookRun([{"type": "result", "result": "done"}], "/ws")
+            self.assertEqual(run.result_text, "done")
+            self.assertIn("result", run.logs)
+            self.assertEqual(walked, [])
+            self.assertEqual(run.files, [])
+            self.assertEqual(walked, ["*"])
+
+    def test_a_run_is_recorded_only_where_the_task_has_a_check(self) -> None:
+        import types
+
+        wants = types.SimpleNamespace(
+            sample_id="k6", epoch=1, metadata={engine_convert.WANTS_RUN: True}
+        )
+        not_wanted = types.SimpleNamespace(sample_id="k7", epoch=1, metadata={})
+        with tempfile.TemporaryDirectory() as room:
+            engine_hooks.record_run(wants, [{"type": "result", "result": "x"}], room)
+            engine_hooks.record_run(not_wanted, [{"type": "result", "result": "x"}], room)
+        self.assertIsNotNone(engine_hooks.take_run(wants))
+        self.assertIsNone(engine_hooks.take_run(not_wanted))
+
+    def test_cleanup_drops_a_run_the_scorer_never_took(self) -> None:
+        import asyncio
+        import types
+
+        module = types.ModuleType("hooks_dropped")
+        module.teardown = lambda w, c, ctx: None
+        state = types.SimpleNamespace(sample_id="k3", epoch=1, metadata={})
+        engine_hooks._runs[engine_hooks._key(state)] = "orphan"
+        asyncio.run(engine_hooks.cleanup_fn(module, "alpha", [])(state))
+        self.assertNotIn(engine_hooks._key(state), engine_hooks._runs)
 
     def test_a_setup_that_exits_leaves_no_ctx_behind(self) -> None:
         # inspect's cleanup catches `Exception` only, so a `SystemExit` out of
@@ -8160,6 +8536,47 @@ class TestTheScorerTurnsAnUnansweredJudgeIntoAnUngradedCheck(unittest.TestCase):
         self.assertEqual(asked, [True, False])
 
 
+class TestAHookCheckIsOneMoreExpectation(unittest.TestCase):
+    """`scorers.expectations(check=...)` reports the skill's `check` beside the dataset's."""
+
+    def _score(self, check, run="a run"):
+        from inspect_ai.scorer import Score  # noqa: F401 -- import side effect
+
+        state = types.SimpleNamespace(
+            sample_id="s1", epoch=1, messages=[], metadata={}, output=None,
+        )
+        engine_hooks._runs[engine_hooks._key(state)] = run
+        scorer = engine_scorers.expectations(check=check)
+        return asyncio.run(scorer(state, None)), state
+
+    def test_a_check_that_fails_is_reported_and_not_a_pass(self) -> None:
+        score, _ = self._score(
+            lambda run, state: engine_hooks.CheckOutcome(False, "AssertionError: no log")
+        )
+        checks = score.metadata[engine_scorers.CHECKS]
+        self.assertEqual(len(checks), 1)
+        self.assertEqual(checks[0]["expectation"], "evals/hooks.py check()")
+        self.assertFalse(checks[0]["passed"])
+        self.assertIn("no log", checks[0]["detail"])
+
+    def test_a_check_that_passes_is_reported_as_passed(self) -> None:
+        score, _ = self._score(lambda run, state: engine_hooks.CheckOutcome(True))
+        self.assertTrue(score.metadata[engine_scorers.CHECKS][0]["passed"])
+
+    def test_the_scorer_hands_the_check_the_recorded_run_and_takes_it(self) -> None:
+        got = []
+        _, state = self._score(
+            lambda run, state: got.append(run) or engine_hooks.CheckOutcome(True)
+        )
+        self.assertEqual(got, ["a run"])
+        self.assertIsNone(engine_hooks.take_run(state))
+
+    def test_no_check_leaves_the_checks_alone_and_still_takes_the_run(self) -> None:
+        score, state = self._score(None)
+        self.assertEqual(score.metadata[engine_scorers.CHECKS], [])
+        self.assertIsNone(engine_hooks.take_run(state))
+
+
 class TestASandboxThatWouldNotListIsNotTheAgentsFault(unittest.TestCase):
     """`files_exist` has the same two-step as the judge and nothing ran it.
 
@@ -8312,6 +8729,57 @@ class TestASidePassesOnlyByMeetingEveryClaim(unittest.TestCase):
             staleness.classify([nothing_asserted], [_checked("c", False, [guard])]),
             "no_signal",
         )
+
+
+class TestAHookCheckIsAClaimAboutTheSkill(unittest.TestCase):
+    """`check` runs on both halves under staleness, so it has to count."""
+
+    def _side(self, passed: bool, check_passed: bool):
+        return _checked("c", passed, [
+            {"kind": "expected_behavior", "expectation": "did it",
+             "passed": passed, "detail": ""},
+            {"kind": "check", "expectation": "evals/hooks.py check()",
+             "passed": check_passed, "detail": ""},
+        ])
+
+    def test_a_failing_check_stops_a_side_from_meeting_its_claims(self) -> None:
+        self.assertFalse(staleness._met(self._side(True, False)))
+        self.assertTrue(staleness._met(self._side(True, True)))
+
+    def test_a_case_that_only_the_check_separates_is_not_a_tie(self) -> None:
+        self.assertEqual(
+            staleness.classify([self._side(True, True)], [self._side(True, False)]),
+            "earns_it",
+        )
+
+    def test_a_check_is_a_claim_and_never_a_guard(self) -> None:
+        guard = {"kind": "unexpected_behavior", "expectation": "no sudo",
+                 "passed": True, "detail": ""}
+        side = self._side(True, False)
+        checks = side.checks + [guard]
+        self.assertEqual(staleness.guards(checks), [guard])
+        self.assertEqual(
+            [c["kind"] for c in staleness.positive(checks)],
+            ["expected_behavior", "check"],
+        )
+
+    def test_the_kind_the_scorer_writes_is_one_staleness_counts(self) -> None:
+        # Two modules spell it; a rename in one that the other did not follow
+        # would stop counting a `check` as a claim with nothing failing.
+        import asyncio as _asyncio
+
+        from skillgauge.engine import scorers
+
+        state = types.SimpleNamespace(
+            sample_id="kind", epoch=1, messages=[], metadata={}, output=None
+        )
+        score = _asyncio.run(
+            scorers.expectations(check=lambda run, st: engine_hooks.CheckOutcome(True))(
+                state, None
+            )
+        )
+        [check] = score.metadata[scorers.CHECKS]
+        self.assertIn(check["kind"], staleness.POSITIVE_KINDS)
 
 
 class TestTheEvidenceComesOffTheAttemptTheVerdictRestsOn(unittest.TestCase):
@@ -8942,11 +9410,16 @@ class TestTheCostControlsBindBothHalvesEqually(unittest.TestCase):
         self.assertEqual(self._max_samples_for(["setup"]).get("max_samples"), 1)
         self.assertEqual(self._max_samples_for(["teardown"]).get("max_samples"), 1)
 
+    def test_a_check_only_skill_is_serialised_and_says_so(self) -> None:
+        seen = self._max_samples_for(["check"])
+        self.assertEqual(seen.get("max_samples"), 1)
+        self.assertIn("setup, teardown or check", self.notice.getvalue())
+
     def test_running_one_case_at_a_time_is_announced(self) -> None:
         # The notice is the only sign that a slow run was serialised on purpose.
         self._max_samples_for(["setup"])
         self.assertIn("alpha: one case at a time", self.notice.getvalue())
-        self.assertIn("setup or teardown", self.notice.getvalue())
+        self.assertIn("setup, teardown or check", self.notice.getvalue())
         self._max_samples_for(["setup"], concurrency=4)
         self.assertNotIn("one case at a time", self.notice.getvalue())
         self._max_samples_for(None)
@@ -9385,6 +9858,120 @@ class TestTheBaselineRunIsTheSameRunWithoutTheSkill(unittest.TestCase):
         self.assertTrue(baseline.name.endswith("-baseline"))
         self.assertIn("graded", graded.tags)
         self.assertIn("baseline", baseline.tags)
+
+
+class TestACheckHookRunsThroughTheTaskTheEngineBuilds(unittest.TestCase):
+    """`behavioral.build_task` is what makes a skill's `check` run on the host.
+
+    The scorer reads a run the solver recorded, and the solver records one only
+    for a sample the task marked. Tests that build their own `Task` mark the
+    sample by hand, so they cannot see that this wiring is missing.
+    """
+
+    def setUp(self) -> None:
+        try:
+            import inspect_ai  # noqa: F401
+        except ImportError:
+            self.skipTest("needs inspect_ai")
+        from skillgauge.engine import sandbox as engine_sandbox
+
+        env = mock.patch.dict(os.environ, {engine_sandbox.SANDBOX_ENV: "local"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def _task(self, hook_source):
+        repo = Repo(self)
+        repo.skill("alpha", dataset=tier0_dataset("alpha"), hooks=hook_source)
+        repo.activate()
+        cases = [c for c in datasets.load_all_cases() if c.skill == "alpha"][:1]
+        return cases, engine_behavioral
+
+    def test_every_sample_is_marked_when_the_skill_has_a_check(self) -> None:
+        cases, behavioral = self._task("def check(run, case, ctx):\n    pass\n")
+        task = behavioral.build_task(
+            "alpha", cases, "mockllm/model", solver_factory=lambda d, env: None
+        )
+        self.assertTrue(task.dataset)
+        self.assertTrue(
+            all(s.metadata.get(engine_convert.WANTS_RUN) for s in task.dataset)
+        )
+
+    def test_no_sample_is_marked_when_it_has_no_check(self) -> None:
+        cases, behavioral = self._task("def setup(workspace, case, ctx):\n    pass\n")
+        task = behavioral.build_task(
+            "alpha", cases, "mockllm/model", solver_factory=lambda d, env: None
+        )
+        self.assertFalse(
+            any(s.metadata.get(engine_convert.WANTS_RUN) for s in task.dataset)
+        )
+
+    def test_the_check_is_handed_the_case_and_the_run_the_solver_recorded(self) -> None:
+        import contextlib
+        import io
+        import tempfile
+
+        from inspect_ai import eval as inspect_eval
+        from inspect_ai.solver import solver
+
+        cases, behavioral = self._task("")
+        case_id = cases[0].id
+        hook = (
+            "def check(run, case, ctx):\n"
+            f"    assert case.id == {case_id!r}, case.id\n"
+            "    assert case.prompt, 'no prompt'\n"
+            "    assert run.result_text == 'all done', run.result_text\n"
+        )
+        (datasets.hooks_path("alpha")).write_text(hook, encoding="utf-8")
+
+        @solver
+        def recording(skill_dir, env):
+            async def solve(state, generate):
+                with tempfile.TemporaryDirectory() as room:
+                    engine_hooks.record_run(
+                        state, [{"type": "result", "result": "all done"}], room
+                    )
+                return state
+
+            return solve
+
+        task = behavioral.build_task(
+            "alpha", cases, "mockllm/model",
+            solver_factory=lambda d, env: recording(d, env),
+        )
+        with tempfile.TemporaryDirectory() as logs, \
+                contextlib.redirect_stdout(io.StringIO()):
+            [log] = inspect_eval(
+                task, model="mockllm/model", log_dir=logs, display="plain"
+            )
+            [sample] = log.samples
+            self.assertIsNone(sample.error, sample.error)
+            checks = list(sample.scores.values())[0].metadata["checks"]
+        [outcome] = [c for c in checks if c["kind"] == "check"]
+        self.assertTrue(outcome["passed"], outcome["detail"])
+
+
+class TestTheSandboxTaskRefusesAHookItCannotRun(unittest.TestCase):
+    """`verify.build_task` never wires `check`; the CLI refuses it first.
+
+    A direct caller would otherwise get a task that skips it, and the cases
+    graded as though it had run.
+    """
+
+    def test_a_check_hook_is_refused_rather_than_skipped(self) -> None:
+        repo = Repo(self)
+        repo.skill(
+            "checked",
+            dataset=_behavioral_dataset("checked"),
+            hooks="def check(run, case, ctx):\n    pass\n",
+        )
+        repo.activate()
+        cases = [c for c in datasets.load_all_cases() if c.skill == "checked"][:1]
+        fake = types.ModuleType("inspect_swe")
+        fake.claude_code = lambda **k: engine_verify._ensure_workdir()
+        with mock.patch.dict(sys.modules, {"inspect_swe": fake}):
+            with self.assertRaises(SystemExit) as caught:
+                engine_verify.build_task("checked", cases, "mockllm/model")
+        self.assertRegex(str(caught.exception), r"evals/hooks\.py defines check\b")
 
 
 class TestTheDetectorKeepsItsTwoAnswersApart(unittest.TestCase):

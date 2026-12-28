@@ -91,8 +91,11 @@ VERDICTS: tuple[tuple[str, str], ...] = (
     ("ungraded", "one side or both could not be graded"),
 )
 
-# What a case claims the skill will *do*. Only these decide a verdict.
-POSITIVE_KINDS = ("expected_behavior", "logs_contain", "files_exist")
+# What a case claims the skill will *do*. Only these decide a verdict. A hook's
+# `check` is one: it asserts what the agent did, so it has to hold with the skill
+# and may fail without it, and a `check` skipped or ignored on both halves would
+# leave the comparison between two runs that were never examined.
+POSITIVE_KINDS = ("expected_behavior", "logs_contain", "files_exist", "check")
 
 # What a case forbids. Deliberately excluded from the verdict.
 #
