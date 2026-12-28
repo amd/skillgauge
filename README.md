@@ -100,7 +100,7 @@ Simply add an `evals.json` file to your skill and a workflow that points to our 
 ```yaml
 jobs:
   evals:
-    uses: amd/skillgauge/.github/workflows/reusable.yml@v0.2.0
+    uses: amd/skillgauge/.github/workflows/reusable.yml@v0.3.0
     secrets:
       api_key: ${{ secrets.ANTHROPIC_API_KEY }}
     with:

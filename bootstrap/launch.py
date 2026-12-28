@@ -5,7 +5,7 @@
 """Run one skillgauge command from the composite action's own checkout.
 
 Callers pin a tag on the action or on a reusable workflow in this repo
-(``amd/skillgauge@v0.2.0``, ``.../reusable.yml@v0.2.0``). This script installs
+(``amd/skillgauge@v0.3.0``, ``.../reusable.yml@v0.3.0``). This script installs
 *that* checkout with ``uvx`` and execs the command. It does not fetch some
 other ref: the ``uses:`` pin is the harness.
 
@@ -128,7 +128,7 @@ def main() -> int:
     if not (source / "pyproject.toml").is_file():
         raise SystemExit(
             f"error: {source} has no pyproject.toml. The action must run from "
-            "a skillgauge checkout (for example amd/skillgauge@v0.2.0)."
+            "a skillgauge checkout (for example amd/skillgauge@v0.3.0)."
         )
     version = packaged_version(source) or "unknown"
 

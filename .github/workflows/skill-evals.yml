@@ -16,7 +16,7 @@ name: skill-evals
 #
 #   jobs:
 #     skill-evals:
-#       uses: amd/skillgauge/.github/workflows/skill-evals.yml@v0.2.0
+#       uses: amd/skillgauge/.github/workflows/skill-evals.yml@v0.3.0
 #       secrets: inherit
 #       with:
 #         skill_globs: skills/*
@@ -68,7 +68,7 @@ name: skill-evals
 # let a reusable workflow interpolate that pin into `uses: amd/skillgauge@...`,
 # so each job checks out this repository at `job.workflow_sha` (the commit the
 # caller referenced) and runs the composite action from that tree. Pinning
-# `@v0.2.0` grades with v0.2.0, `@main` grades with main, and a branch grades
+# `@v0.3.0` grades with v0.3.0, `@main` grades with main, and a branch grades
 # with that branch -- so there is no release ritual and nothing to keep in step.
 
 on:

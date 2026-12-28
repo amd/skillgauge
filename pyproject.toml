@@ -9,7 +9,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skillgauge"
-version = "0.2.0"
+version = "0.3.0"
 description = "Routing and behavioral test harness for agent skills."
 readme = "README.md"
 requires-python = ">=3.11"

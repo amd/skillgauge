@@ -9,7 +9,7 @@ description: >-
 
 # Pin the tag you want to run, the same way you pin the reusable workflow:
 #
-#   - uses: amd/skillgauge@v0.2.0
+#   - uses: amd/skillgauge@v0.3.0
 #
 # The Python in that checkout is the harness. There is no second version to
 # resolve, and nothing here fetches a different ref.
