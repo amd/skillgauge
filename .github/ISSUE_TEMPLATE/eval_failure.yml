@@ -62,7 +62,7 @@ body:
     id: version
     attributes:
       label: Skillgauge version
-      description: The ref your workflow pins (e.g. `reusable.yml@v0.2.0`), or the output of `python -c "import skillgauge; print(skillgauge.__version__)"`, or a commit.
+      description: The ref your workflow pins (e.g. `reusable.yml@v0.3.0`), or the output of `python -c "import skillgauge; print(skillgauge.__version__)"`, or a commit.
     validations:
       required: true
 

@@ -143,8 +143,8 @@ refuses a tag that is not on `main` or does not match the package version,
 then waits for a maintainer to approve the `pypi` deployment before uploading
 the package to PyPI. The GitHub release is still created by hand.
 
-People pin those tags, for example `reusable.yml@v0.2.0` in the
-[README](README.md) and `amd/skillgauge@v0.2.0` in [action.yml](action.yml). The
+People pin those tags, for example `reusable.yml@v0.3.0` in the
+[README](README.md) and `amd/skillgauge@v0.3.0` in [action.yml](action.yml). The
 inputs of `.github/workflows/reusable.yml` and `action.yml`, and the
 command-line flags, are therefore a public interface: callers pass them by name.
 Renaming or removing one breaks every caller on an older tag, so a change that

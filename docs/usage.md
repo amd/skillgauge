@@ -570,7 +570,7 @@ one runner per skill:
 ```yaml
 jobs:
   evals:
-    uses: amd/skillgauge/.github/workflows/reusable.yml@v0.2.0
+    uses: amd/skillgauge/.github/workflows/reusable.yml@v0.3.0
     secrets:
       api_key: ${{ secrets.ANTHROPIC_API_KEY }}
     with:
@@ -656,7 +656,7 @@ pays for.
 ```yaml
 jobs:
   skill-evals:
-    uses: amd/skillgauge/.github/workflows/skill-evals.yml@v0.2.0
+    uses: amd/skillgauge/.github/workflows/skill-evals.yml@v0.3.0
     secrets: inherit
     with:
       routing_room: my-skill,its-neighbour
@@ -683,7 +683,7 @@ jobs:
       # Required, and only grantable here: a called workflow can only lower
       # what its caller passed down.
       id-token: write
-    uses: amd/skillgauge/.github/workflows/skill-evals.yml@v0.2.0
+    uses: amd/skillgauge/.github/workflows/skill-evals.yml@v0.3.0
     with:
       api_key_secret: ""
       federation_rule_id: fdrl_...
@@ -695,7 +695,7 @@ jobs:
 To run a single command instead of a pipeline, use the action directly:
 
 ```yaml
-- uses: amd/skillgauge@v0.2.0
+- uses: amd/skillgauge@v0.3.0
   with:
     command: structural
 ```
@@ -728,7 +728,7 @@ the tag you want to run:
 ```yaml
 jobs:
   evals:
-    uses: amd/skillgauge/.github/workflows/reusable.yml@v0.2.0
+    uses: amd/skillgauge/.github/workflows/reusable.yml@v0.3.0
 ```
 
 That tag's checkout is what grades your skills. Bump the ref in that one line
