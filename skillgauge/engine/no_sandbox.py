@@ -35,6 +35,7 @@ from typing import Callable
 from .. import agent as legacy_agent
 from .. import harness as harnesses
 from .. import usage
+from . import hooks
 from .. import routing as routing_core
 
 # Tool calls and results are reconstructed from the stream, so they need ids
@@ -603,6 +604,8 @@ def harness_solver(
             for event in events:
                 usage.record_stream_event(event)
                 _record_room(state, event, room_names)
+            if run_completed(events)[0]:
+                hooks.record_run(state, events, workspace)
 
             messages, final = events_to_messages(events, prompt)
             state.messages.extend(messages)

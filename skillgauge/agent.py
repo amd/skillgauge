@@ -15,7 +15,8 @@ driver is gone and what remains is the handful of functions they still call:
 * `check_api_reachable` is the preflight for the leg that drives that CLI.
 * `_walk` and `_find_file` are read by `engine/no_sandbox.py` and
   `engine/scorers.py` respectively -- transcript flattening and the
-  whole-segment path match that decides `files_exist`.
+  whole-segment path match that decides `files_exist` -- and `_walk` also by
+  `engine/hooks.py`, to build the `run` a hook's `check` is handed.
 
 Kept here rather than scattered because they are the vocabulary the two
 remaining engines share about the CLI, and moving them would make the diff

@@ -246,10 +246,19 @@ def build_task(
     # sandbox, which reads as "the agent did nothing" rather than "the agent
     # worked somewhere else". `inspect_swe` takes a working directory rather
     # than instructions, so this is set rather than asked for.
-    # See `behavioral.build_task`: the sandboxed leg runs the same hooks, and
+    # See `behavioral.build_task`: the sandboxed leg runs the same `setup` and
+    # `teardown`, and
     # a container the agent started on a shared runner outlives the sample
     # whichever engine started it.
     hook = hooks.load(skill)
+    refused = hooks.unsupported_entry_points(hook)
+    if refused:
+        # The CLI refuses these first; a direct caller would otherwise have them
+        # skipped, and the cases graded as though they had run.
+        raise SystemExit(
+            f"error: {skill}: evals/hooks.py defines {', '.join(refused)}, "
+            "which the sandbox engine cannot run"
+        )
 
     def agent(env: dict[str, str]):
         # `skills=` installs into .claude/skills inside the sandbox, which is

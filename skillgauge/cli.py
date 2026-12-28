@@ -571,8 +571,9 @@ def _require_hook_support(engine: str, skills: list[str], command: str) -> None:
     runs inside a `finally` under a shielded cancel scope, so teardown still
     happens when the agent raises.
 
-    `check` and `setup_session` do not, and this refuses rather than skipping
-    them. Skipping is the dangerous half: a hook that did not run leaves no
+    `check` runs on the host engine only, where the agent's working directory
+    is one this process can read; `setup_session` runs on neither. This refuses
+    what an engine cannot run rather than skipping it. Skipping is the dangerous half: a hook that did not run leaves no
     trace in the report, the case is graded as though it had, and the failure
     surfaces later as a skill that mysteriously does not work on this runner.
 
@@ -583,8 +584,9 @@ def _require_hook_support(engine: str, skills: list[str], command: str) -> None:
 
     Routing is exempt on every engine: it installs the skills, asks which one
     fires, and executes nothing. Staleness is not: it drives the same
-    `build_task` on the same cases, twice, so a `check` it skipped is skipped
-    on both halves and the comparison is between two runs that both lied.
+    `build_task` on the same cases, twice, so a hook it skipped is skipped on
+    both halves and the comparison is between two runs that both lied. A
+    `check` that does run counts as one of a case's positive claims.
     """
     if command not in ("behavioral", "staleness"):
         return
@@ -593,7 +595,9 @@ def _require_hook_support(engine: str, skills: list[str], command: str) -> None:
 
     blocked: dict[str, list[str]] = {}
     for skill in skills:
-        names = engine_hooks.unsupported_entry_points(engine_hooks.load(skill))
+        names = engine_hooks.unsupported_entry_points(
+            engine_hooks.load(skill), host=engine == "claude-code-no-sandbox"
+        )
         if names:
             blocked[skill] = names
     if not blocked:
@@ -604,14 +608,20 @@ def _require_hook_support(engine: str, skills: list[str], command: str) -> None:
         f"{', '.join(names)}"
         for skill, names in blocked.items()
     )
+    on_check = ""
+    if any("check" in names for names in blocked.values()):
+        on_check = (
+            "    `check` is supported on the host engine only, where the agent's "
+            "working directory is one this process can read; run it there "
+            "(--engine host), or move what it asserts into the dataset.\n"
+        )
     raise SystemExit(
         f"error: --engine {engine} cannot run every entry point these "
         f"skills' hooks define:\n{listed}\n"
         "    They would be skipped silently, and the cases graded as though "
         "they had run.\n"
-        "    `setup` and `teardown` are supported. `check` needs the legacy "
-        "engine's Run object, which has no equivalent here; move what it "
-        "asserts into the dataset.\n"
+        "    `setup` and `teardown` are supported.\n"
+        f"{on_check}"
         "    `setup_session` is replaced by `prerequisites:` in "
         "evals/machine.yml: a check, an install and the env the agent needs, "
         "applied the same way on every engine. See docs/authoring-evals.md."
@@ -1101,7 +1111,8 @@ def cmd_staleness(args: argparse.Namespace) -> int:
             "this machine joins the baseline, and a case it solves there "
             "would be reported as one the skill under test was not needed "
             "for.\n    Set one of those, or use --engine claude-code, whose "
-            "guest has no user-level skills at all."
+            "guest has no user-level skills at all (it cannot run a skill "
+            "whose evals/hooks.py defines check)."
         )
 
 
@@ -1653,8 +1664,8 @@ def build_parser() -> argparse.ArgumentParser:
             "running its cases one after another is where the wall clock "
             "goes. Raise it as far as the engine's sandboxes and the model's "
             "rate limits will take. Default: 0, inspect's own default, except "
-            "that a skill whose evals/hooks.py defines setup or teardown runs "
-            "one case at a time; any value above 0 overrides that."
+            "that a skill whose evals/hooks.py defines setup, teardown or check "
+            "runs one case at a time; any value above 0 overrides that."
         ),
     )
     staleness_parser.set_defaults(handler=cmd_staleness)

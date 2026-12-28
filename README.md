@@ -86,7 +86,8 @@ what the agent produced, so a stray skill is at worst noise there, and a plain
 credential question on Claude Code. Its baseline half has to be a room with
 **no** skills in it, so the runner's own are not noise there — they are the
 measurement. Either set one of those variables, or use `--engine
-claude-code`, whose guest has no user-level skills at all. It is Claude Code
+claude-code`, whose guest has no user-level skills at all, but which cannot run a
+skill whose `evals/hooks.py` defines `check`. It is Claude Code
 only: unlike `routing`, which scales its refusal per harness, it refuses
 any `--harness` other than `claude-code`, because there is no staleness leg
 for another one yet.
