@@ -264,7 +264,11 @@ on:
         description: >-
           ANTHROPIC_CUSTOM_HEADERS for those jobs, one `Name: value` per line.
           `$API_KEY` is replaced with the resolved secret, so a gateway that
-          wants the key in a header needs no second secret input.
+          wants the key in a header needs no second secret input. Name that
+          header so it ends in `-key`, `-token`, `-secret` or `-auth`: these
+          reach the eval log, which is uploaded as an artifact, and inspect
+          redacts by how the name ends. The run stops with an error if the key
+          would survive. See docs/usage.md.
         type: string
         default: ""
       federation_rule_id:
@@ -310,6 +314,11 @@ on:
         type: string
         default: ""
       scoped_api_custom_headers:
+        description: >-
+          ANTHROPIC_CUSTOM_HEADERS for the scoped legs, same shape and same
+          naming rule as api_custom_headers: end the header in `-key`,
+          `-token`, `-secret` or `-auth`, or the run stops rather than write
+          the key into the eval log. See docs/usage.md.
         type: string
         default: ""
       scoped_federation_rule_id:

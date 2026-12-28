@@ -534,6 +534,25 @@ def _prepare_graded_run(
         from .engine import pricing as engine_pricing
 
         args.pricing_note = engine_pricing.apply()
+
+        # Before preflight rather than inside it: a gateway key that would be
+        # written to the eval log is a fact about the configuration, not about
+        # whether the provider answers, and refusing after a skill's setup has
+        # run is too late. Both branches below can skip, so neither is a place
+        # to put this.
+        #
+        # Asked of the model the run really hands inspect, not of `--model`.
+        # On a non-default harness those differ: inspect is given a placeholder
+        # that reaches no provider, so no header of ours is sent and none can
+        # be logged. Resolving `--model` instead refused such a run over a leak
+        # that path cannot have.
+        from .engine import models as engine_credentials
+        from .engine import routing as inspect_routing
+
+        engine_credentials.check_gateway_credentials(
+            inspect_routing.inspect_model(args.model, subject)
+        )
+
         if not args.skip_preflight and subject.name != harnesses.DEFAULT:
             # The harness's own CLI is all either graded command reaches: its
             # agent is a subprocess, and a behavioral judge is asked through the
@@ -930,17 +949,17 @@ def _run_behavioral(
         # both halves of a staleness run come through this function, so a
         # harness judged by its own CLI has to be set up once for both or the
         # two halves are graded by different judges.
-        inspect_model = engine_models.resolve(args.model)
+        from .engine import routing as inspect_routing
+
+        inspect_model = inspect_routing.inspect_model(args.model, subject)
         complete = None
         message_limit = None
         if subject.name != harnesses.DEFAULT:
             # Its agent is a subprocess and so is its judge: both are the
-            # harness's CLI, and inspect is handed a model that reaches
-            # nothing.
+            # harness's CLI, which is why the line above leaves inspect with a
+            # model that reaches nothing.
             from .engine import judge as engine_judge
-            from .engine.routing import NO_PROVIDER_MODEL
 
-            inspect_model = NO_PROVIDER_MODEL
             complete = engine_judge.harness_completer(subject, args.model)
             # The placeholder model's own limit is a test value; hold the run
             # to the limit a real one gets.

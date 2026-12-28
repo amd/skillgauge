@@ -78,7 +78,18 @@ Source = "https://github.com/amd/skillgauge"
 # an extra they have to ask, or `skillgauge[verify]` installs a Claude Code leg
 # with no model client under it.
 inspect = [
-    "inspect-ai>=0.3.263",
+    # 0.3.295 is the floor because of what it redacts, not what it adds.
+    # inspect records `Model.model_args` in the eval log header, and a gateway
+    # key reaches the provider as `default_headers`. Up to 0.3.294,
+    # `model_args_for_log` dropped only `api_key` and `aws_*`, so that key was
+    # written into `.eval` in plain text and published by any job uploading the
+    # log directory. 0.3.295 redacts a header it reads as a credential.
+    #
+    # The floor alone is not the protection: it is a request an environment can
+    # ignore, and 0.3.295 decides by header name, so a name it does not
+    # recognise still leaks. `engine/models.py::require_redaction` checks the
+    # real headers against the installed inspect and covers both.
+    "inspect-ai>=0.3.295",
     "agent-client-protocol<1",
     "anthropic>=0.40",
 ]
