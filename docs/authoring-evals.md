@@ -312,14 +312,14 @@ run, so the case is reported as not gradable and left out of a `staleness`
 verdict instead of counting against the skill. That includes a read of something
 the agent was meant to produce: a missing file, malformed JSON or a decoding
 error raises something other than `AssertionError`, so test for it and `assert`
-rather than letting it raise. A run that did not finish is not given to `check` and is reported the same way. Its return value is
+rather than letting it raise. A run with no closing `result` event is not given to `check` and is reported the same way; one that ended in an error is graded like any other, as the dataset's expectations are. Its return value is
 ignored, so `return False` passes, and it has to be a plain `def`: an `async
 def` or a generator is refused before any case runs.
 
 ```python
 def check(run, case, ctx):
     report = run.workspace / "report.md"
-    assert report.exists(), "no report.md in the workspace"
+    assert report.is_file(), "no report.md in the workspace"
     text = report.read_text(encoding="utf-8", errors="replace")
     assert "GPU" in text, "report.md never mentions the GPU"
 ```
@@ -338,7 +338,8 @@ keep it quick. It runs before the dataset's `files_exist` is read, against the
 same directory, so it should only read. What is in `run.workspace` was written by
 the agent and is not to be trusted: do not import, execute or `eval` it, and do
 not follow its symlinks. The exception's message goes into the report, cut at
-400 characters in the stored report (the behavioral table shows 160), so do not
+400 characters before the exception's name is added (the behavioral table shows 160
+of it, the `staleness` table 90), so do not
 echo secrets from `run.command_text` or `run.logs` into it.
 
 `run` has:
@@ -350,10 +351,10 @@ echo secrets from `run.command_text` or `run.logs` into it.
 | `logs` | The harness's event stream, one JSON event per line, in skillgauge's own event shape (see [harnesses](harnesses.md#the-canonical-event-form)). Another harness may record less than Claude Code does: the Copilot harness keeps only the final message as the answer, not the agent's earlier prose. |
 | `tool_names` | A set of the names of the tools the agent called, as the harness names them: `Bash` under Claude Code, something else under another harness, so a check on a tool's name can pass without looking when a different harness runs. |
 | `command_text` | The tool calls' inputs, then the tool results, as one string. Inputs are JSON-encoded, so a command containing a quote appears with it escaped, and results include whatever the agent read, so a string you look for may be in a file it only opened. |
-| `files` | Everything in `workspace`, relative to it, including files a case's dataset put there and anything the agent wrote; anything under a `.claude` directory is left out. |
+| `files` | Everything in `workspace`, relative to it, including files a case's dataset put there and anything the agent wrote; anything under a `.claude` directory and any symlink is left out. |
 
-`logs`, `tool_names`, `command_text` and `files` are worked out each time a
-hook reads one. The retired engine's `Run` also had `evaluate`,
+`logs` and `files` are worked out each time a hook reads them, `tool_names` and
+`command_text` once. The retired engine's `Run` also had `evaluate`,
 `logs_contains`, `workspace_contains`, `expects`, `expects_not` and
 `judge_model`; reading one raises an error that says so. The dataset's
 expectations and the judge grade the same run, so assert what you need in

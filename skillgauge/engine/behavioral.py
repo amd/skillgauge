@@ -678,9 +678,10 @@ def _outcomes(log, skill: str, cases: list[Case]) -> list[BehaviorOutcome]:
         case_id = str(sample.id)
         checks: list[dict] = []
         error: str | None = None
-        # An error that is only a hook `check` that could not run: its text is
-        # the hook's, so the provider heuristic must not read it.
-        from_check = False
+        # What the provider heuristic reads: the error, less a hook `check`'s
+        # own message, which is the hook's text and can say anything.
+        outage_text: str | None = None
+        filtered = False
 
         for score in (sample.scores or {}).values():
             checks.extend((score.metadata or {}).get(scorers.CHECKS, []))
@@ -700,7 +701,6 @@ def _outcomes(log, skill: str, cases: list[Case]) -> list[BehaviorOutcome]:
         elif not checks:
             error = "case has no behavioral assertions to grade"
         elif ungraded := [c for c in checks if not scorers.graded(c)]:
-            from_check = all(c.get("kind") == "check" for c in ungraded)
             # One check nobody could grade makes the whole attempt
             # unanswerable rather than partly answered: a side passes only by
             # meeting *every* positive claim, so a claim with no verdict
@@ -712,6 +712,13 @@ def _outcomes(log, skill: str, cases: list[Case]) -> list[BehaviorOutcome]:
             error = "could not be graded: " + "; ".join(
                 c["detail"] for c in ungraded[:3]
             )
+            filtered = True
+            outage_text = "; ".join(
+                c["detail"] for c in ungraded if c.get("kind") != "check"
+            )
+
+        if not filtered:
+            outage_text = error
 
         activated, contaminated = _inspect_room(routing_engine, sample, skill)
 
@@ -724,7 +731,7 @@ def _outcomes(log, skill: str, cases: list[Case]) -> list[BehaviorOutcome]:
                 elapsed_s=round(getattr(sample, "total_time", None) or 0.0, 2),
                 checks=checks,
                 error=error,
-                degraded=(not from_check) and _is_outage(sample.error, error),
+                degraded=_is_outage(sample.error, outage_text),
                 activated=activated,
                 contaminated=contaminated,
                 # Which repeat this is, where `--attempts` asked for several.
