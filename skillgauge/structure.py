@@ -110,11 +110,11 @@ def skill_errors(skill: str) -> list[str]:
     try:
         text = (folder / SKILL_FILE).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        return [f"{where}: cannot be read ({exc})."]
+        return [f"{where}: cannot be read ({exc})."] + _required_errors(skill, folder, cfg)
 
     declared, body, problem = _frontmatter(text)
     if declared is None:
-        return [f"{where}: {problem}"]
+        return [f"{where}: {problem}"] + _required_errors(skill, folder, cfg)
 
     found = [
         f"{where}: {problem}"
