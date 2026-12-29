@@ -308,8 +308,9 @@ Python run with `-O` strips `assert`, and a `check` that relies on it then
 passes, so raise `AssertionError` yourself if you run skillgauge that way.
 
 Anything else it raises, a `SystemExit` included, means the hook itself could not
-run, so the case is reported as not gradable and left out of a `staleness`
-verdict instead of counting against the skill. That includes a read of something
+run, so the case is reported as not gradable. Under `staleness` it is left out of
+the verdict instead of counting against the skill; under `behavioral` it is an
+error that fails the case and the command exits non-zero. That includes a read of something
 the agent was meant to produce: a missing file, malformed JSON or a decoding
 error raises something other than `AssertionError`, so test for it and `assert`
 rather than letting it raise. A run with no closing `result` event is not given to `check` and is reported the same way; one that ended in an error is graded like any other, as the dataset's expectations are. Its return value is

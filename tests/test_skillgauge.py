@@ -6740,6 +6740,48 @@ class TestTheHookContractSurvivedTheMigration(unittest.TestCase):
                 self.assertEqual(outcome.graded, graded)
         engine_hooks._discard_ctx(state)
 
+    def test_a_symlink_the_agent_left_is_not_listed_in_files(self) -> None:
+        # The agent writes this tree and can point a link anywhere; a hook that
+        # opens what `files` names must not be led outside the workspace.
+        if not hasattr(os, "symlink"):
+            self.skipTest("no symlinks on this platform")
+        with tempfile.TemporaryDirectory() as outside, tempfile.TemporaryDirectory() as room:
+            target = Path(outside) / "secret.txt"
+            target.write_text("x")
+            (Path(room) / "real.txt").write_text("x")
+            try:
+                os.symlink(target, Path(room) / "link.txt")
+                os.symlink(outside, Path(room) / "linkdir", target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("cannot create symlinks here")
+            run = engine_hooks.HookRun([{"type": "result", "result": "done"}], room)
+            self.assertEqual(run.files, ["real.txt"])
+
+    def test_a_run_that_ended_in_an_error_is_recorded_and_graded_like_any_other(self) -> None:
+        # Documented, and the same as the dataset's expectations until the
+        # harness's failure signal stops being graded (#66): a `result` event
+        # carrying `is_error` is still a completed run.
+        events = [{"type": "result", "subtype": "error", "is_error": True, "result": "boom"}]
+        self.assertTrue(engine_no_sandbox.run_completed(events)[0])
+        wants = types.SimpleNamespace(
+            sample_id="k-err", epoch=1, metadata={engine_convert.WANTS_RUN: True}
+        )
+        engine_hooks.record_run(wants, events, tempfile.gettempdir())
+        run = engine_hooks.take_run(wants)
+        self.assertIsNotNone(run)
+        self.assertEqual(run.result_text, "boom")
+        for raised, passed in ((None, True), (AssertionError("nothing installed"), False)):
+            def check(run, case, ctx, raised=raised):
+                if raised is not None:
+                    raise raised
+
+            module = types.ModuleType("hooks_err")
+            module.check = check
+            with self.subTest(raised=raised):
+                outcome = engine_hooks.check_runner(module, [])(run, wants)
+                self.assertEqual((outcome.passed, outcome.graded), (passed, True))
+        engine_hooks._discard_ctx(wants)
+
     def test_a_hook_ported_from_the_retired_run_is_told_what_changed(self) -> None:
         run = engine_hooks.HookRun([], tempfile.gettempdir())
         for name in ("expects", "logs_contains", "evaluate", "judge_model"):
