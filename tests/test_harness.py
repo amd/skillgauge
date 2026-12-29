@@ -22,6 +22,7 @@ import os
 import shutil
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -370,6 +371,8 @@ staged = os.path.isfile(os.path.join(".foreign", "skills", "alpha", "SKILL.md"))
 # closed without ever being written to.
 stdin_seen = sys.stdin.read()
 emit(evt="started")
+with open("made-by-agent.txt", "w") as made:
+    made.write("x")
 if "silent" not in sys.argv[1]:
     emit(evt="said", text="all done")
 emit(evt="skill", name="alpha")
@@ -593,6 +596,91 @@ class TestTheEngineRunsACaseWithAnotherHarness(unittest.TestCase):
         answers = {sample.id: sample.output.completion for sample in log.samples}
         self.assertEqual(answers["talks"], "all done")
         self.assertEqual(answers["silent"], "(no final message)")
+
+    def _graded(self, check, *, wants_run=True):
+        import contextlib
+        import io
+
+        from inspect_ai import Task
+        from inspect_ai import eval as inspect_eval
+        from inspect_ai.dataset import Sample
+
+        from skillgauge.engine import convert, hooks, scorers
+
+        meta = {convert.WANTS_RUN: True} if wants_run else {}
+        module = types.ModuleType("hooks_e2e")
+        module.check = check
+        task = Task(
+            dataset=[Sample(id="c1", input="do the alpha thing", metadata=meta)],
+            solver=no_sandbox.harness_solver(
+                self.foreign, "mockllm/model", None, self.skill,
+            ),
+            scorer=scorers.expectations(None, hooks.check_runner(module, [])),
+            sandbox="local",
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            [log] = inspect_eval(
+                task, model="mockllm/model", log_dir=str(Path(self.tmp) / "logs"),
+                display="plain",
+            )
+        [sample] = log.samples
+        self.assertIsNone(sample.error, sample.error)
+        return list(sample.scores.values())[0].metadata["checks"]
+
+    def test_a_check_is_run_against_the_agents_recorded_run(self) -> None:
+        # Both halves of the wiring in one go: the solver records the run, and
+        # the scorer hands it to `check`. Neither is visible to a unit test.
+        got = {}
+
+        def check(run, case, ctx):
+            got["result_text"] = run.result_text
+            got["tools"] = sorted(run.tool_names)
+            got["command_text"] = run.command_text
+            got["workspace"] = run.workspace.is_dir()
+            got["files"] = run.files
+            assert run.result_text == "all done"
+
+        [outcome] = self._graded(check)
+        self.assertTrue(outcome["passed"], outcome["detail"])
+        self.assertEqual(got["result_text"], "all done")
+        self.assertIn("Bash", got["tools"])
+        self.assertIn("foreign-marker", got["command_text"])
+        self.assertTrue(got["workspace"])
+        # The directory the agent actually worked in, not just some directory.
+        self.assertIn("made-by-agent.txt", got["files"])
+
+    def test_a_check_that_raises_fails_the_case_it_ran_on(self) -> None:
+        def check(run, case, ctx):
+            raise AssertionError("no report")
+
+        [outcome] = self._graded(check)
+        self.assertFalse(outcome["passed"])
+        self.assertIn("no report", outcome["detail"])
+
+    def test_a_run_is_not_recorded_where_nothing_will_check_it(self) -> None:
+        from skillgauge.engine import hooks
+
+        seen = []
+        before = dict(hooks._runs)
+        [outcome] = self._graded(lambda run, case, ctx: seen.append(run), wants_run=False)
+        # Never called: with no run recorded the check fails without it.
+        self.assertEqual(seen, [])
+        self.assertFalse(outcome["passed"])
+        self.assertIn("no completed run was recorded", outcome["detail"])
+        self.assertFalse(outcome["graded"], "no run to look at is not the skill failing")
+        self.assertEqual(hooks._runs, before)
+
+    def test_a_check_is_not_run_on_a_run_that_never_finished(self) -> None:
+        # No closing event: the agent was cut off, or the CLI died.
+        self.script.write_text(
+            "import json\nprint(json.dumps({'evt': 'command', 'command': 'ls'}), flush=True)\n",
+            encoding="utf-8",
+        )
+        seen = []
+        [outcome] = self._graded(lambda run, case, ctx: seen.append(run))
+        self.assertEqual(seen, [])
+        self.assertFalse(outcome["graded"])
+        self.assertIn("no completed run", outcome["detail"])
 
     def test_the_harness_is_told_where_the_agent_runs_as_strings(self) -> None:
         # A path wherever the agent runs, so a container leg can name one inside

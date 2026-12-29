@@ -32,6 +32,9 @@ UNEXPECTED = "unexpected_behavior"
 LOGS_CONTAIN = "logs_contain"
 FILES_EXIST = "files_exist"
 EXTENDED = "extended"
+# Set by `behavioral.build_task` when the skill defines a `check`, so that the
+# solver, in another module, knows to record the run the scorer will hand it.
+WANTS_RUN = "skillgauge_hook_wants_run"
 
 
 def seed_files(seed: Path) -> dict[str, str]:

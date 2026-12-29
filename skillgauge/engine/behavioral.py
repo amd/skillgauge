@@ -127,6 +127,10 @@ def build_task(
     # scope, so teardown still happens when the agent raises -- which is the
     # property a hook that removes containers exists for.
     hook = hooks.load(skill)
+    check = hooks.check_runner(hook, cases)
+    if check is not None:
+        for sample in samples:
+            sample.metadata[convert.WANTS_RUN] = True
 
     bound = deadline.active()
     return Task(
@@ -136,7 +140,7 @@ def build_task(
         setup=hooks.setup_solver(hook, skill, cases),
         solver=solver_factory(skill_dir, dict(env or {})),
         cleanup=hooks.cleanup_fn(hook, skill, cases),
-        scorer=scorers.expectations(complete),
+        scorer=scorers.expectations(complete, check),
         sandbox=sandbox_spec.for_skill(skill),
         # The limit belongs to what drives the agent, not to the inspect model:
         # a harness whose agent is a subprocess hands inspect a placeholder
@@ -674,6 +678,10 @@ def _outcomes(log, skill: str, cases: list[Case]) -> list[BehaviorOutcome]:
         case_id = str(sample.id)
         checks: list[dict] = []
         error: str | None = None
+        # What the provider heuristic reads: the error, less a hook `check`'s
+        # own message, which is the hook's text and can say anything.
+        outage_text: str | None = None
+        filtered = False
 
         for score in (sample.scores or {}).values():
             checks.extend((score.metadata or {}).get(scorers.CHECKS, []))
@@ -704,6 +712,13 @@ def _outcomes(log, skill: str, cases: list[Case]) -> list[BehaviorOutcome]:
             error = "could not be graded: " + "; ".join(
                 c["detail"] for c in ungraded[:3]
             )
+            filtered = True
+            outage_text = "; ".join(
+                c["detail"] for c in ungraded if c.get("kind") != "check"
+            )
+
+        if not filtered:
+            outage_text = error
 
         activated, contaminated = _inspect_room(routing_engine, sample, skill)
 
@@ -716,7 +731,7 @@ def _outcomes(log, skill: str, cases: list[Case]) -> list[BehaviorOutcome]:
                 elapsed_s=round(getattr(sample, "total_time", None) or 0.0, 2),
                 checks=checks,
                 error=error,
-                degraded=_is_outage(sample.error, error),
+                degraded=_is_outage(sample.error, outage_text),
                 activated=activated,
                 contaminated=contaminated,
                 # Which repeat this is, where `--attempts` asked for several.
@@ -849,10 +864,12 @@ def run(
     is the ordinary run and leaves the logs exactly as they were.
 
     `concurrency` caps how many cases are in flight at once; 0 leaves
-    inspect's own default alone. Not raised by default: the agents these legs
-    drive hold real sandboxes and real rate limits, and a default that
-    multiplied either would be a change to every existing command rather than
-    an option on a slow one.
+    inspect's own default alone, except for a skill whose `evals/hooks.py`
+    defines `setup`, `teardown` or `check`, which runs one case at a time (see
+    `hooks.max_samples`). Not raised by default: the agents these legs drive
+    hold real sandboxes and real rate limits, and a default that multiplied
+    either would be a change to every existing command rather than an option on
+    a slow one. Only `staleness` exposes it as a flag.
     """
     from inspect_ai import eval as inspect_eval
 
@@ -875,6 +892,7 @@ def run(
         each = "" if attempts <= 1 else f", {attempts} attempts each"
         print(f"[{label}] {skill}: {len(skill_cases)} case(s){each}", flush=True)
         try:
+            in_flight = hooks.max_samples(skill, concurrency, label)
             # Around the whole task rather than per case: on the host one
             # install serves every case, and what it built is removed once the
             # last of them is graded.
@@ -909,7 +927,7 @@ def run(
                     # that collided -- so the repeats stay inside one log and the
                     # epoch on each sample is what tells them apart.
                     epochs=attempts,
-                    **({"max_samples": concurrency} if concurrency else {}),
+                    **({"max_samples": in_flight} if in_flight else {}),
                     fail_on_error=False,
                     # skillgauge's own progress lines are the report; inspect's
                     # rich display takes over the terminal and produces nothing

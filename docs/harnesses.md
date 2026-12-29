@@ -102,8 +102,8 @@ A harness whose stream already has this shape keeps the default `normalize`,
 which passes events through. Any other maps its events onto these and returns an
 empty list for events that carry nothing the engines read. What a harness remembers about a stream belongs in the
 translator `normalizer()` returns, never on the harness itself: one harness
-instance serves every case in a run, and cases run concurrently. Every stop rule,
-budget, score and judge sees canonical events only, never the raw ones, so each
+instance serves every case in a run, and cases run concurrently (except for a skill whose `evals/hooks.py` defines `setup`, `teardown` or `check`; see [authoring evals](authoring-evals.md#evalshookspy)). Every stop rule,
+budget, score, judge and hook `check` sees canonical events only, never the raw ones, so each
 is written once for every harness.
 
 ## Adding a harness

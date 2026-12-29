@@ -17,7 +17,7 @@ from __future__ import annotations
 
 
 from ..agent import _find_file
-from . import convert, judge, tools
+from . import convert, hooks, judge, tools
 
 CHECKS = "checks"
 
@@ -78,11 +78,16 @@ def searchable(state) -> str:
     return "\n".join(parts)
 
 
-def expectations(complete=None):
+def expectations(complete=None, check=None):
     """Grade every expectation on the case and report each one.
 
     `complete` replaces the inspect model for the judged expectations; see
     `judge.grade`.
+
+    `check` is the wrapper `hooks.check_runner` builds around the skill's
+    `evals/hooks.py` `check`: one more expectation, reported beside the
+    dataset's. It fails when the hook raises `AssertionError`, and is reported
+    as not gradable when the hook could not be run.
     """
     from inspect_ai.scorer import CORRECT, INCORRECT, Score, accuracy, scorer, stderr
 
@@ -91,6 +96,15 @@ def expectations(complete=None):
         async def score(state, target) -> "Score":
             meta = state.metadata or {}
             checks: list[dict] = []
+            run = hooks.take_run(state)
+            if check is not None:
+                outcome = await hooks.run_check_off_loop(check, run, state)
+                checks.append(
+                    _check(
+                        "check", "evals/hooks.py check()",
+                        outcome.passed, outcome.detail, graded=outcome.graded,
+                    )
+                )
 
             transcript = searchable(state)
             for text in meta.get(convert.LOGS_CONTAIN, []):
