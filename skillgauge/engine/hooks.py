@@ -206,8 +206,11 @@ class HookRun:
         self.workspace = Path(workspace)
         self.result_text = ""
         for event in events:
-            if event.get("type") == "result" and isinstance(event.get("result"), str):
-                self.result_text = event["result"]
+            if event.get("type") == "result":
+                # The closing event decides: one that carries no answer leaves
+                # none, rather than the answer an earlier result event had.
+                answer = event.get("result")
+                self.result_text = answer if isinstance(answer, str) else ""
 
     def _walked(self) -> tuple[list[tuple[str, str]], list[str]]:
         if not hasattr(self, "_walk_cache"):

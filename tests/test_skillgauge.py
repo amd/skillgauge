@@ -6757,6 +6757,16 @@ class TestTheHookContractSurvivedTheMigration(unittest.TestCase):
             run = engine_hooks.HookRun([{"type": "result", "result": "done"}], room)
             self.assertEqual(run.files, ["real.txt"])
 
+    def test_a_closing_result_with_no_answer_leaves_no_answer(self) -> None:
+        # Documented as "empty if the closing event carried none": an earlier
+        # result event's answer must not stand in for it.
+        for closing in ({"type": "result"}, {"type": "result", "result": None}):
+            with self.subTest(closing=closing):
+                run = engine_hooks.HookRun(
+                    [{"type": "result", "result": "earlier"}, closing], "/nonexistent"
+                )
+                self.assertEqual(run.result_text, "")
+
     def test_a_run_that_ended_in_an_error_is_recorded_and_graded_like_any_other(self) -> None:
         # Documented, and the same as the dataset's expectations until the
         # harness's failure signal stops being graded (#66): a `result` event
