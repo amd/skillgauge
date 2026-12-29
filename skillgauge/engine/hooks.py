@@ -365,8 +365,9 @@ async def run_check_off_loop(run_check, run: HookRun | None, state) -> CheckOutc
     thread instead and is given up on after `CHECK_TIMEOUT_S`. The executor
     behind `asyncio.to_thread` is avoided: shutting it down waits for a hung
     hook, so an abandoned one would hold the whole command open. A skill with a
-    `check` runs its cases one at a time (`runs_one_case_at_a_time`), so a hook
-    that was abandoned is the only one that can overlap the next case.
+    `check` runs its cases one at a time by default (`runs_one_case_at_a_time`;
+    `staleness --concurrency N` overrides it), so a hook that was abandoned is
+    the only one that can overlap the next case.
     """
     import asyncio
     import threading
