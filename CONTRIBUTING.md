@@ -100,6 +100,17 @@ link rather than a bare path, and the check will tell you when it moves.
 or run it as `uvx ruff`). The job selects only those two rules on purpose;
 there is no house formatter to run.
 
+CI installs from the resolution committed in [ci/constraints.txt](ci/constraints.txt),
+so an upstream release cannot turn `main` and every open pull request red on
+its own. Regenerate it with
+`uv pip compile --universal --python-version 3.11 --extra inspect --extra verify pyproject.toml -o ci/constraints.txt`
+when you change a dependency, and commit the result. Your own checkout is
+unaffected: nothing outside CI sets `PIP_CONSTRAINT` or `UV_CONSTRAINT`, so a
+local install still resolves the newest versions that fit `pyproject.toml`.
+[dependency-canary.yml](.github/workflows/dependency-canary.yml) runs the unit
+suite against a fresh resolve weekly, so drift still gets reported; it is not a
+required check and cannot block a pull request.
+
 ## Making changes
 
 1. Fork the repository, or branch from `main` if you have write access.

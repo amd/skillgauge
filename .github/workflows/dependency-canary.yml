@@ -1,0 +1,81 @@
+# Copyright Advanced Micro Devices, Inc.
+#
+# SPDX-License-Identifier: MIT
+
+name: dependency-canary
+
+# What `selftest` would say if nothing were pinned.
+#
+# Since ci/constraints.txt went in, every selftest job that installs the
+# project installs the committed resolution, so an upstream release cannot
+# redden a pull request on its own. The cost is that it cannot tell anyone
+# about one either: the repo would sit on a frozen set until somebody
+# regenerated it and met the breakage then, in a diff about something else.
+# This job resolves afresh, deliberately sets none of the constraint
+# variables, and runs the same install and the same suite. Red here means the
+# newest versions no longer work -- the signal the pins hide.
+#
+# Separate on purpose. A scheduled workflow is not a required check and never
+# blocks a pull request, so the one thing this cannot do is redden somebody
+# else's change. Fixing it is its own piece of work: raise a floor, bound a
+# dependency, regenerate the file.
+#
+# Two notes about schedules. GitHub only runs them from the default branch, so
+# an edit on a branch takes effect when it lands on `main` and not before. And
+# GitHub disables a public repository's schedules after 60 days with no
+# activity, so an unexpectedly quiet repo stops being watched. Turning it back
+# on is a button in the Actions tab, or `gh workflow enable`; a disabled
+# workflow cannot be dispatched either, so `workflow_dispatch` is no way back
+# from that. It is here to ask the question on demand -- before a release,
+# say -- rather than waiting for Tuesday.
+
+on:
+  schedule:
+    - cron: "41 5 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unresolved:
+    name: Unit tests against a fresh resolve (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      # Two legs, not the eight the unit job runs. What is being asked here is
+      # whether today's dependencies still install and still pass, and a
+      # release that breaks that breaks it on the floor and the ceiling first:
+      # a dropped API shows up on the oldest Python, a missing wheel on the
+      # newest. The middle versions would restate the answer at four times the
+      # cost, and nothing is gated on this run.
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: "3.11"
+          - os: windows-latest
+            python: "3.14"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      # No cache either. Not because one would change the answer: a pip cache
+      # holds downloaded wheels and does not decide which versions pip picks,
+      # the same point the sandbox job makes in selftest.yml. It is that there
+      # is nothing here for it to save -- every new release, which is the thing
+      # this job exists to catch, is a cache miss by definition.
+      - name: Install, resolving afresh
+        # Deliberately no PIP_CONSTRAINT and no UV_CONSTRAINT. If you are
+        # copying this step into selftest.yml, you want the constrained one.
+        run: python -m pip install --upgrade pip && python -m pip install ".[inspect]"
+
+      - name: What it resolved to
+        # Printed before the suite, so a failure below has the version list
+        # that caused it sitting right above it in the log.
+        run: python -m pip list
+
+      - name: Run the suite
+        run: python -m unittest discover -s tests -t . --verbose
