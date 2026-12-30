@@ -33,7 +33,7 @@ def old_name(name: str) -> str:
     """The pre-0.2.0 spelling of ``name``, a ``SKILLGAUGE_*`` variable."""
     if not name.startswith(PREFIX):
         raise ValueError(f"{name!r} is not a {PREFIX}* variable")
-    return OLD_PREFIX + name[len(PREFIX):]
+    return OLD_PREFIX + name[len(PREFIX) :]
 
 
 def get(name: str, default: str | None = None) -> str | None:

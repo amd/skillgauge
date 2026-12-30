@@ -94,7 +94,9 @@ def claude_env() -> dict[str, str]:
     return {**os.environ, **claude_settings()}
 
 
-def check_api_reachable(model: str | None = None, timeout: float = 60) -> tuple[bool, str]:
+def check_api_reachable(
+    model: str | None = None, timeout: float = 60
+) -> tuple[bool, str]:
     """Preflight: confirm the `claude` CLI can actually reach the API.
 
     Runs a trivial prompt with retries disabled so an unreachable API fails
@@ -120,11 +122,19 @@ def check_api_reachable(model: str | None = None, timeout: float = 60) -> tuple[
 
     try:
         proc = subprocess.run(
-            cmd, capture_output=True, text=True, encoding="utf-8",
-            input="Reply with the single word: ok", timeout=timeout, env=claude_env(),
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            input="Reply with the single word: ok",
+            timeout=timeout,
+            env=claude_env(),
         )
     except subprocess.TimeoutExpired:
-        return False, f"API preflight timed out after {timeout:g}s (is the network reachable?)"
+        return (
+            False,
+            f"API preflight timed out after {timeout:g}s (is the network reachable?)",
+        )
 
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
@@ -137,7 +147,12 @@ def _walk(obj, tool_uses, tool_results) -> None:
     if isinstance(obj, dict):
         otype = obj.get("type")
         if otype == "tool_use":
-            tool_uses.append((str(obj.get("name", "")), json.dumps(obj.get("input", {}), ensure_ascii=False)))
+            tool_uses.append(
+                (
+                    str(obj.get("name", "")),
+                    json.dumps(obj.get("input", {}), ensure_ascii=False),
+                )
+            )
         elif otype == "tool_result":
             content = obj.get("content")
             if isinstance(content, str):

@@ -125,17 +125,25 @@ class TestEveryHarnessHasTheEngineHooks(unittest.TestCase):
     def test_a_model_the_harness_does_not_know_passes_through(self) -> None:
         for name in harness.names():
             with self.subTest(harness=name):
-                self.assertEqual(harness.get(name).resolve_model("mockllm/model"), "mockllm/model")
+                self.assertEqual(
+                    harness.get(name).resolve_model("mockllm/model"), "mockllm/model"
+                )
 
-    def test_a_room_can_only_be_isolated_with_a_credential_in_the_environment(self) -> None:
+    def test_a_room_can_only_be_isolated_with_a_credential_in_the_environment(
+        self,
+    ) -> None:
         for name in harness.names():
             with self.subTest(harness=name):
                 subject = harness.get(name)
                 self.assertTrue(subject.credentials, "no credential variable is named")
                 self.assertFalse(subject.can_isolate_room({}))
-                self.assertFalse(subject.can_isolate_room({subject.credentials[0]: "  "}))
+                self.assertFalse(
+                    subject.can_isolate_room({subject.credentials[0]: "  "})
+                )
                 for variable in subject.credentials:
-                    self.assertTrue(subject.can_isolate_room({variable: "a-token"}), variable)
+                    self.assertTrue(
+                        subject.can_isolate_room({variable: "a-token"}), variable
+                    )
 
     def test_nothing_is_pinned_off_ci(self) -> None:
         for name in harness.names():
@@ -149,8 +157,13 @@ class TestEveryHarnessHasTheEngineHooks(unittest.TestCase):
     def test_a_no_provider_model_is_never_pinned(self) -> None:
         # It reaches no cloud service, so there is no cost or drift to pin.
         for name in harness.names():
-            with self.subTest(harness=name), mock.patch.dict(os.environ, {"CI": "true"}):
-                self.assertEqual(harness.get(name).pin_model("mockllm/model"), "mockllm/model")
+            with (
+                self.subTest(harness=name),
+                mock.patch.dict(os.environ, {"CI": "true"}),
+            ):
+                self.assertEqual(
+                    harness.get(name).pin_model("mockllm/model"), "mockllm/model"
+                )
 
 
 class TestClaudeCodeKeepsItsBehaviour(unittest.TestCase):
@@ -181,25 +194,36 @@ class TestCopilotNamesModelsItsOwnWay(unittest.TestCase):
         self.assertEqual(copilot.resolve_model("haiku"), "claude-haiku-5.5")
 
     def test_an_exact_name_is_left_alone(self) -> None:
-        self.assertEqual(harness.get("copilot").resolve_model("gpt-6-astra"), "gpt-6-astra")
+        self.assertEqual(
+            harness.get("copilot").resolve_model("gpt-6-astra"), "gpt-6-astra"
+        )
 
     def test_the_default_is_the_cheap_model_not_the_largest(self) -> None:
         # Measured: one premium request per prompt on the default, fifteen on
         # the largest. A caller who names nothing must not get the latter.
-        self.assertEqual(harness.get("copilot").resolve_model(None), "claude-sonnet-5.5")
+        self.assertEqual(
+            harness.get("copilot").resolve_model(None), "claude-sonnet-5.5"
+        )
 
     def test_ci_holds_every_run_to_the_one_model(self) -> None:
         copilot = harness.get("copilot")
         with mock.patch.dict(os.environ, {"CI": "true"}):
-            self.assertEqual(copilot.pin_model("claude-opus-5.5"), copilot_module.CI_MODEL)
-            self.assertEqual(copilot.pin_model(copilot_module.CI_MODEL), copilot_module.CI_MODEL)
+            self.assertEqual(
+                copilot.pin_model("claude-opus-5.5"), copilot_module.CI_MODEL
+            )
+            self.assertEqual(
+                copilot.pin_model(copilot_module.CI_MODEL), copilot_module.CI_MODEL
+            )
 
     def test_a_coercion_is_said_out_loud(self) -> None:
         import contextlib
         import io
 
         out = io.StringIO()
-        with mock.patch.dict(os.environ, {"CI": "true"}), contextlib.redirect_stdout(out):
+        with (
+            mock.patch.dict(os.environ, {"CI": "true"}),
+            contextlib.redirect_stdout(out),
+        ):
             harness.get("copilot").pin_model("claude-opus-5.5")
         self.assertIn("coercing model 'claude-opus-5.5'", out.getvalue())
 
@@ -226,20 +250,27 @@ class TestAskingTheModelOneQuestion(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.record.parent, True)
         env = mock.patch.dict(
             os.environ,
-            {"STUB_RECORD": str(self.record), "STUB_ANSWER": '{"pass": true, "reason": "ok"}'},
+            {
+                "STUB_RECORD": str(self.record),
+                "STUB_ANSWER": '{"pass": true, "reason": "ok"}',
+            },
         )
         env.start()
         self.addCleanup(env.stop)
 
     def ask(self, **kwargs) -> str:
-        return harness.get("copilot").complete("Is it so?", "claude-sonnet-5.5", **kwargs)
+        return harness.get("copilot").complete(
+            "Is it so?", "claude-sonnet-5.5", **kwargs
+        )
 
     def test_the_answer_is_what_the_cli_said(self) -> None:
         self.assertEqual(self.ask(), '{"pass": true, "reason": "ok"}')
 
     def test_the_question_goes_in_on_stdin(self) -> None:
         self.ask()
-        self.assertEqual(json.loads(self.record.read_text(encoding="utf-8"))["stdin"], "Is it so?")
+        self.assertEqual(
+            json.loads(self.record.read_text(encoding="utf-8"))["stdin"], "Is it so?"
+        )
 
     def test_nothing_is_allowed_and_no_tool_is_offered(self) -> None:
         self.ask()
@@ -260,7 +291,9 @@ class TestAskingTheModelOneQuestion(unittest.TestCase):
         # The recordings are real CLI runs, so every name they carry is one the CLI
         # has. If the judge's allowlist named one of them, the judge would be offered it.
         recorded = set()
-        for path in (Path(__file__).parent / "fixtures" / "harness" / "copilot").glob("*.jsonl"):
+        for path in (Path(__file__).parent / "fixtures" / "harness" / "copilot").glob(
+            "*.jsonl"
+        ):
             for line in path.read_text(encoding="utf-8").splitlines():
                 event = json.loads(line)
                 data = event.get("data") if isinstance(event.get("data"), dict) else {}
@@ -269,16 +302,34 @@ class TestAskingTheModelOneQuestion(unittest.TestCase):
         self.assertTrue(recorded, "the recordings name no tool at all")
         self.assertNotIn(copilot_module.JUDGE_TOOLS, recorded)
 
-    def test_the_one_tool_it_names_is_not_one_of_the_tools_seen_in_a_real_run(self) -> None:
+    def test_the_one_tool_it_names_is_not_one_of_the_tools_seen_in_a_real_run(
+        self,
+    ) -> None:
         # The recordings only exercise a few. These are what a real session of CLI
         # 1.0.105 reported when asked which tools it could see, so a rename of the
         # judge's name onto any of them is caught whatever the recordings hold.
         seen = {
-            "powershell", "read_powershell", "stop_powershell", "list_powershell",
-            "view", "create", "edit", "grep", "glob", "web_fetch", "skill", "task",
-            "fetch_copilot_cli_documentation", "semantic_code_search", "sql",
-            "session_store_sql", "read_agent", "list_agents", "write_agent",
-            "run_dynamic_workflow", "dynamic_workflows_manage",
+            "powershell",
+            "read_powershell",
+            "stop_powershell",
+            "list_powershell",
+            "view",
+            "create",
+            "edit",
+            "grep",
+            "glob",
+            "web_fetch",
+            "skill",
+            "task",
+            "fetch_copilot_cli_documentation",
+            "semantic_code_search",
+            "sql",
+            "session_store_sql",
+            "read_agent",
+            "list_agents",
+            "write_agent",
+            "run_dynamic_workflow",
+            "dynamic_workflows_manage",
         }
         self.assertNotIn(copilot_module.JUDGE_TOOLS, seen)
 
@@ -304,9 +355,13 @@ class TestAskingTheModelOneQuestion(unittest.TestCase):
         bound = deadline.Deadline(600.0, command="behavioral")
         previous = deadline.use(bound)
         self.addCleanup(deadline.use, previous)
-        starting = mock.Mock(side_effect=AssertionError("the CLI was started with no time left"))
-        with mock.patch.object(bound, "remaining", lambda: 0.0), \
-                mock.patch.object(base_module.subprocess, "Popen", starting):
+        starting = mock.Mock(
+            side_effect=AssertionError("the CLI was started with no time left")
+        )
+        with (
+            mock.patch.object(bound, "remaining", lambda: 0.0),
+            mock.patch.object(base_module.subprocess, "Popen", starting),
+        ):
             with self.assertRaises(harness.CompletionError):
                 self.ask()
         starting.assert_not_called()
@@ -334,7 +389,10 @@ class TestAskingTheModelOneQuestion(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 20)
 
     def test_a_missing_cli_is_named(self) -> None:
-        with mock.patch("shutil.which", lambda _: None), self.assertRaises(harness.CompletionError):
+        with (
+            mock.patch("shutil.which", lambda _: None),
+            self.assertRaises(harness.CompletionError),
+        ):
             self.ask()
 
     def test_claude_code_cannot_be_asked_this_way(self) -> None:
@@ -354,11 +412,13 @@ class TestWhichSkillsASessionWouldLoad(unittest.TestCase):
         return harness.get("copilot").room(tempfile.gettempdir(), dict(os.environ))
 
     def test_what_the_cli_lists_minus_its_own_skills(self) -> None:
-        listed = json.dumps([
-            {"name": "rocm-doctor", "source": "project"},
-            {"name": "a-personal-skill", "source": "personal"},
-            {"name": "customize-cloud-agent", "source": "builtin"},
-        ])
+        listed = json.dumps(
+            [
+                {"name": "rocm-doctor", "source": "project"},
+                {"name": "a-personal-skill", "source": "personal"},
+                {"name": "customize-cloud-agent", "source": "builtin"},
+            ]
+        )
         with mock.patch.dict(os.environ, {"STUB_SKILLS": listed}):
             self.assertEqual(self.room(), ["rocm-doctor", "a-personal-skill"])
 
@@ -377,27 +437,33 @@ class TestWhichSkillsASessionWouldLoad(unittest.TestCase):
         folder = Path(__file__).parent / "fixtures" / "harness" / "copilot"
         recorded = (folder / "skill_list.json").read_text(encoding="utf-8")
         expected = json.loads((folder / "expected.json").read_text(encoding="utf-8"))
-        self.assertGreater(len(json.loads(recorded)), len(expected["skill_list"]["staged"]))
+        self.assertGreater(
+            len(json.loads(recorded)), len(expected["skill_list"]["staged"])
+        )
         with mock.patch.dict(os.environ, {"STUB_SKILLS": recorded}):
             self.assertEqual(self.room(), expected["skill_list"]["staged"])
 
     def test_a_skill_the_cli_reports_as_switched_off_is_not_in_the_room(self) -> None:
-        listed = json.dumps([
-            {"name": "rocm-doctor", "source": "project", "enabled": True},
-            {"name": "switched-off", "source": "project", "enabled": False},
-            {"name": "no-field", "source": "project"},
-        ])
+        listed = json.dumps(
+            [
+                {"name": "rocm-doctor", "source": "project", "enabled": True},
+                {"name": "switched-off", "source": "project", "enabled": False},
+                {"name": "no-field", "source": "project"},
+            ]
+        )
         with mock.patch.dict(os.environ, {"STUB_SKILLS": listed}):
             self.assertEqual(self.room(), ["rocm-doctor", "no-field"])
 
     def test_an_entry_whose_name_is_not_a_name_is_dropped(self) -> None:
-        listed = json.dumps([
-            {"name": "rocm-doctor", "source": "project"},
-            {"name": 7, "source": "project"},
-            {"name": ["a"], "source": "project"},
-            {"name": "", "source": "project"},
-            {"source": "project"},
-        ])
+        listed = json.dumps(
+            [
+                {"name": "rocm-doctor", "source": "project"},
+                {"name": 7, "source": "project"},
+                {"name": ["a"], "source": "project"},
+                {"name": "", "source": "project"},
+                {"source": "project"},
+            ]
+        )
         with mock.patch.dict(os.environ, {"STUB_SKILLS": listed}):
             self.assertEqual(self.room(), ["rocm-doctor"])
 
@@ -428,19 +494,28 @@ class TestWhichSkillsASessionWouldLoad(unittest.TestCase):
         self.addCleanup(shutil.rmtree, pidfile.parent, True)
         started = time.monotonic()
         with mock.patch.object(copilot_module, "ROOM_TIMEOUT_S", 1.5):
-            answer, times = self.asked(STUB_SKILLS_HANG="1", STUB_SKILLS_PID=str(pidfile))
+            answer, times = self.asked(
+                STUB_SKILLS_HANG="1", STUB_SKILLS_PID=str(pidfile)
+            )
         elapsed = time.monotonic() - started
         self.assertEqual(times, 1)
         self.assertIsNone(answer)
         # Windows waits for the program to close the pipe, which is what takes long
         # there. POSIX gives the pipe up at once, so what shows a program left
         # running is the program itself.
-        self.assertLess(elapsed, 15, "the stop waited for the program instead of killing it")
+        self.assertLess(
+            elapsed, 15, "the stop waited for the program instead of killing it"
+        )
         if sys.platform.startswith("linux"):
             program = int(pidfile.read_text(encoding="utf-8"))
             for _ in range(50):
                 try:
-                    state = Path(f"/proc/{program}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0]
+                    state = (
+                        Path(f"/proc/{program}/stat")
+                        .read_text(encoding="utf-8")
+                        .rsplit(")", 1)[1]
+                        .split()[0]
+                    )
                 except FileNotFoundError:
                     break
                 if state == "Z":  # dead, only not yet collected
@@ -457,9 +532,13 @@ class TestWhichSkillsASessionWouldLoad(unittest.TestCase):
         # given no time can die before it prints anything, which looks the same.
         # The process is started through `_run_bounded`, which uses `Popen`: patching
         # a call the code no longer makes would pass whether or not the guard exists.
-        starting = mock.Mock(side_effect=AssertionError("the CLI was started with no time left"))
-        with mock.patch.object(bound, "remaining", lambda: 0.0), \
-                mock.patch.object(base_module.subprocess, "Popen", starting):
+        starting = mock.Mock(
+            side_effect=AssertionError("the CLI was started with no time left")
+        )
+        with (
+            mock.patch.object(bound, "remaining", lambda: 0.0),
+            mock.patch.object(base_module.subprocess, "Popen", starting),
+        ):
             answer = self.room()
         starting.assert_not_called()
         self.assertIsNone(answer)
@@ -485,9 +564,13 @@ class TestTheAgentsOwnCommand(unittest.TestCase):
     def test_it_is_not_cut_down_to_the_judges_no_tools(self) -> None:
         # The allowlist belongs to the judge. On the agent's command it would leave a
         # run with no tool at all, which no other test would notice.
-        command = harness.get("copilot").command(harness.RunSpec(workspace="ws", prompt="p"))
+        command = harness.get("copilot").command(
+            harness.RunSpec(workspace="ws", prompt="p")
+        )
         self.assertIn("--allow-all", command)
-        self.assertFalse([flag for flag in command if flag.startswith("--available-tools")])
+        self.assertFalse(
+            [flag for flag in command if flag.startswith("--available-tools")]
+        )
 
 
 class TestAHarnessThatIsJudgedAnotherWay(unittest.TestCase):
@@ -510,13 +593,17 @@ class TestThePreflight(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def test_a_cli_that_answers_passes(self) -> None:
-        self.assertEqual(harness.get("copilot").preflight("claude-sonnet-5.5"), (True, "ok"))
+        self.assertEqual(
+            harness.get("copilot").preflight("claude-sonnet-5.5"), (True, "ok")
+        )
 
     def test_it_uses_the_same_command_a_case_will(self) -> None:
         harness.get("copilot").preflight("claude-sonnet-5.5")
         ran = json.loads(self.record.read_text(encoding="utf-8"))
         self.assertIn("--output-format", ran["argv"])
-        self.assertEqual(ran["argv"][ran["argv"].index("--model") + 1], "claude-sonnet-5.5")
+        self.assertEqual(
+            ran["argv"][ran["argv"].index("--model") + 1], "claude-sonnet-5.5"
+        )
         self.assertEqual(ran["stdin"], "Reply with the single word: ok")
 
     def test_it_runs_isolated_from_the_runners_own_config(self) -> None:
@@ -529,8 +616,15 @@ class TestThePreflight(unittest.TestCase):
         from skillgauge.harness import base
 
         proc = base._run_bounded(
-            [sys.executable, "-c", "import sys; sys.stdout.buffer.write(bytes([111, 107, 32, 255, 254]))"],
-            stdin="", cwd=os.getcwd(), env=dict(os.environ), timeout=30,
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stdout.buffer.write(bytes([111, 107, 32, 255, 254]))",
+            ],
+            stdin="",
+            cwd=os.getcwd(),
+            env=dict(os.environ),
+            timeout=30,
         )
         self.assertEqual(proc.returncode, 0)
         self.assertTrue(proc.stdout.startswith("ok "), proc.stdout)
@@ -546,7 +640,9 @@ class TestThePreflight(unittest.TestCase):
 
         started = time.monotonic()
         with mock.patch.dict(os.environ, {"STUB_HANG": "1"}):
-            ok, detail = harness.get("copilot").preflight("claude-sonnet-5.5", timeout=1)
+            ok, detail = harness.get("copilot").preflight(
+                "claude-sonnet-5.5", timeout=1
+            )
         self.assertFalse(ok)
         self.assertIn("timed out", detail)
         # The stub sleeps for a minute. A CLI installed with npm is a shim that
@@ -573,7 +669,9 @@ class TestThePreflight(unittest.TestCase):
 class TestReadingWhatTheAgentLeftBehind(unittest.IsolatedAsyncioTestCase):
     """`judge.artifacts` itself, against a stub sandbox: the part a mock hides."""
 
-    async def read(self, read_images: bool) -> tuple[list[str], list[tuple[str, bytes]], list[str]]:
+    async def read(
+        self, read_images: bool
+    ) -> tuple[list[str], list[tuple[str, bytes]], list[str]]:
         from skillgauge.engine import judge
 
         read: list[str] = []
@@ -585,14 +683,18 @@ class TestReadingWhatTheAgentLeftBehind(unittest.IsolatedAsyncioTestCase):
         box = mock.Mock()
         box.read_file = read_file
         resolve = mock.AsyncMock(side_effect=lambda path: path)
-        with mock.patch("inspect_ai.util.sandbox", lambda *a, **k: box), \
-                mock.patch("skillgauge.engine.tools.resolve", resolve):
+        with (
+            mock.patch("inspect_ai.util.sandbox", lambda *a, **k: box),
+            mock.patch("skillgauge.engine.tools.resolve", resolve),
+        ):
             described, images = await judge.artifacts(
                 ["out/cat.png", "notes.md"], read_images=read_images
             )
         return described, images, read
 
-    async def test_an_image_the_judge_cannot_be_shown_is_named_and_never_read(self) -> None:
+    async def test_an_image_the_judge_cannot_be_shown_is_named_and_never_read(
+        self,
+    ) -> None:
         described, images, read = await self.read(read_images=False)
         self.assertEqual(images, [("out/cat.png", b"")])
         self.assertEqual(read, ["notes.md"])
@@ -636,7 +738,9 @@ class TestTheJudgeCountsAgainstTheSubprocessLimit(unittest.IsolatedAsyncioTestCa
 class TestTheJudgeNamesWhatItCannotShow(unittest.IsolatedAsyncioTestCase):
     """A harness judge sees text only; an image artifact is named in the question."""
 
-    async def grade(self, images: list[tuple[str, bytes]]) -> tuple[tuple[bool, str], list[str]]:
+    async def grade(
+        self, images: list[tuple[str, bytes]]
+    ) -> tuple[tuple[bool, str], list[str]]:
         from skillgauge.engine import judge
 
         asked: list[str] = []
@@ -647,10 +751,12 @@ class TestTheJudgeNamesWhatItCannotShow(unittest.IsolatedAsyncioTestCase):
 
         listing = mock.AsyncMock(return_value=[path for path, _ in images])
         reading = mock.AsyncMock(return_value=(["--- notes.md ---\nhello"], images))
-        with mock.patch.object(judge, "tools_list_paths", listing), \
-                mock.patch.object(judge, "artifacts", reading), \
-                mock.patch.object(judge, "transcript_of", lambda state: "the transcript"), \
-                mock.patch.object(judge, "final_message_of", lambda state: "the answer"):
+        with (
+            mock.patch.object(judge, "tools_list_paths", listing),
+            mock.patch.object(judge, "artifacts", reading),
+            mock.patch.object(judge, "transcript_of", lambda state: "the transcript"),
+            mock.patch.object(judge, "final_message_of", lambda state: "the answer"),
+        ):
             verdict = await judge.grade(
                 "it made a picture", object(), must_happen=True, complete=complete
             )
@@ -658,7 +764,9 @@ class TestTheJudgeNamesWhatItCannotShow(unittest.IsolatedAsyncioTestCase):
         return verdict, asked
 
     async def test_the_images_are_named_and_not_embedded(self) -> None:
-        verdict, [question] = await self.grade([("out/cat.png", bytes([137, 80, 78, 71]))])
+        verdict, [question] = await self.grade(
+            [("out/cat.png", bytes([137, 80, 78, 71]))]
+        )
         self.assertEqual(verdict, (True, "judge: it did"))
         self.assertIn("1 image artifact(s) were produced and cannot be shown", question)
         self.assertIn("out/cat.png", question)
@@ -673,7 +781,9 @@ class TestTheJudgeNamesWhatItCannotShow(unittest.IsolatedAsyncioTestCase):
             return "{}"
 
         with self.assertRaises(ValueError):
-            await judge.grade("x", object(), must_happen=True, grader="a-model", complete=complete)
+            await judge.grade(
+                "x", object(), must_happen=True, grader="a-model", complete=complete
+            )
 
     async def test_with_no_image_nothing_is_said_about_one(self) -> None:
         _, [question] = await self.grade([])

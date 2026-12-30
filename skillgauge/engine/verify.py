@@ -287,8 +287,7 @@ def build_task(
             # produced. One that declares none gets the agent exactly as before.
             # A baseline gets them too: the skill is what it goes without, not
             # the environment the skill's cases need.
-            prerequisites.claude_code_agent(skill, agent)
-            or agent({}),
+            prerequisites.claude_code_agent(skill, agent) or agent({}),
         ),
         scorer=scorers.expectations(),
         sandbox=sandbox_spec.for_skill(skill),
@@ -338,14 +337,14 @@ def run(
         each = "" if attempts <= 1 else f", {attempts} attempts each"
         print(f"[{label}] {skill}: {len(skill_cases)} case(s){each}", flush=True)
         try:
-            task = build_task(
-                skill, skill_cases, model, effort=effort, install=install
-            )
+            task = build_task(skill, skill_cases, model, effort=effort, install=install)
         except prerequisites.PrerequisiteError as exc:
             # A declaration this engine refuses to carry into a container -- a
             # step naming the answer key -- fails its skill, as on the host.
             outcomes.extend(
-                behavioral._failed(skill, skill_cases, f"{skill}: {exc}", degraded=False)
+                behavioral._failed(
+                    skill, skill_cases, f"{skill}: {exc}", degraded=False
+                )
             )
             continue
         except SystemExit as exc:

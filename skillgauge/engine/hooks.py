@@ -232,9 +232,7 @@ def setup_solver(
     return _hook_setup()
 
 
-def cleanup_fn(
-    module: ModuleType | None, skill: str, cases: list[Case] | None = None
-):
+def cleanup_fn(module: ModuleType | None, skill: str, cases: list[Case] | None = None):
     """`Task.cleanup` for this skill's hook, or `None` if it has no `teardown`.
 
     Returned rather than wrapped in a solver because inspect runs `cleanup` in

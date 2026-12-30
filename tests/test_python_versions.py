@@ -32,10 +32,13 @@ class SupportedUpstream(unittest.TestCase):
 
     def test_the_last_day_of_support_is_not_yet_dead(self) -> None:
         self.assertEqual(
-            checker.supported_upstream([cycle("3.11", "2022-10-24", TODAY)], TODAY), set()
+            checker.supported_upstream([cycle("3.11", "2022-10-24", TODAY)], TODAY),
+            set(),
         )
         self.assertEqual(
-            checker.supported_upstream([cycle("3.11", "2022-10-24", "2026-12-01")], TODAY),
+            checker.supported_upstream(
+                [cycle("3.11", "2022-10-24", "2026-12-01")], TODAY
+            ),
             {"3.11"},
         )
 
@@ -61,7 +64,9 @@ class Problems(unittest.TestCase):
         self.assertEqual(checker.problems(*self.ok, alive={"3.11", "3.12"}), [])
 
     def test_each_source_that_disagrees_is_named(self) -> None:
-        self.assertIn("CI matrix", checker.problems("3.11", {"3.11", "3.12"}, {"3.11"}, "3.11")[0])
+        self.assertIn(
+            "CI matrix", checker.problems("3.11", {"3.11", "3.12"}, {"3.11"}, "3.11")[0]
+        )
         self.assertIn("badge", checker.problems("3.11", {"3.11"}, {"3.11"}, "3.10")[0])
         self.assertIn("floor", checker.problems("3.11", {"3.12"}, {"3.12"}, "3.11")[0])
 
@@ -69,9 +74,13 @@ class Problems(unittest.TestCase):
         errors = checker.problems(*self.ok, alive={"3.12"})
         self.assertTrue(any("end-of-life" in e for e in errors))
 
-    def test_a_pending_version_is_allowed_to_be_undeclared_but_not_declared(self) -> None:
+    def test_a_pending_version_is_allowed_to_be_undeclared_but_not_declared(
+        self,
+    ) -> None:
         alive = {"3.11", "3.12", "3.13"}
-        self.assertEqual(checker.problems(*self.ok, alive=alive, pending={"3.13": "x"}), [])
+        self.assertEqual(
+            checker.problems(*self.ok, alive=alive, pending={"3.13": "x"}), []
+        )
         declared = ("3.11", {"3.11", "3.13"}, {"3.11", "3.13"}, "3.11")
         errors = checker.problems(*declared, alive=alive, pending={"3.13": "x"})
         self.assertTrue(any("pending" in e and "3.13" in e for e in errors))

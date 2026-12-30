@@ -20,7 +20,9 @@ from pathlib import Path
 
 
 def _run(cmd: list[str]) -> str:
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", check=False)
+    proc = subprocess.run(
+        cmd, capture_output=True, text=True, encoding="utf-8", check=False
+    )
     if proc.returncode != 0:
         raise RuntimeError(
             f"command failed ({proc.returncode}): {' '.join(cmd)}\n"
@@ -33,9 +35,7 @@ def head_commit(repo_dir: Path) -> str:
     return _run(["git", "-C", str(repo_dir), "rev-parse", "HEAD"])
 
 
-def fetch_ref(
-    repo: str, ref: str, dest: Path, sparse: Sequence[str] = ()
-) -> str:
+def fetch_ref(repo: str, ref: str, dest: Path, sparse: Sequence[str] = ()) -> str:
     """Check out `ref` of GitHub `repo` into `dest`, returning its commit.
 
     `ref` is anything git can resolve: a branch, a tag, or a commit. `sparse`

@@ -203,6 +203,7 @@ def _leg_meta(args: argparse.Namespace) -> dict:
         "harness_version": subject.version(),
     }
 
+
 # Where JSON reports land inside the repo under test. One gitignored directory
 # rather than a path per repo, so a report is always in the same place.
 RUNS_DIRNAME = Path(".skillgauge") / "runs"
@@ -222,12 +223,16 @@ def _selected_skills(names: str) -> list[str]:
     return wanted
 
 
-def _write_report(summary: dict, report: str, args: argparse.Namespace, label: str) -> Path:
+def _write_report(
+    summary: dict, report: str, args: argparse.Namespace, label: str
+) -> Path:
     if args.output:
         output = Path(args.output)
     else:
         output = (
-            config.active().root / RUNS_DIRNAME / f"{label}-{time.strftime('%Y%m%d-%H%M%S')}.json"
+            config.active().root
+            / RUNS_DIRNAME
+            / f"{label}-{time.strftime('%Y%m%d-%H%M%S')}.json"
         )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(summary, indent=2), encoding="utf-8")
@@ -523,9 +528,7 @@ def _prepare_graded_run(
         # Before the model probe, because it costs nothing and a run that
         # cannot honour a skill's setup should not first spend a round trip
         # finding out the credentials are fine.
-        _require_hook_support(
-            args.engine, selected, getattr(args, "command", "")
-        )
+        _require_hook_support(args.engine, selected, getattr(args, "command", ""))
         # Also before the probe, and for the same reason: a malformed price
         # table should fail the command, not one sample into a graded run.
         # Registered here rather than in the engine because every graded
@@ -544,7 +547,9 @@ def _prepare_graded_run(
         elif not args.skip_preflight:
             from .engine import models as engine_models
 
-            ok, detail = engine_models.check_reachable(engine_models.resolve(args.model))
+            ok, detail = engine_models.check_reachable(
+                engine_models.resolve(args.model)
+            )
             if not ok:
                 raise SystemExit(f"error: model not reachable -- {detail}")
             if args.engine == "claude-code-no-sandbox":
@@ -600,8 +605,7 @@ def _require_hook_support(engine: str, skills: list[str], command: str) -> None:
         return
 
     listed = "\n".join(
-        f"    {skill}: {datasets.hooks_path(skill)} defines "
-        f"{', '.join(names)}"
+        f"    {skill}: {datasets.hooks_path(skill)} defines {', '.join(names)}"
         for skill, names in blocked.items()
     )
     raise SystemExit(
@@ -818,7 +822,9 @@ def cmd_routing(args: argparse.Namespace) -> int:
             extra["max_budget_usd"] = args.max_budget_usd
             extra["max_budget_enforced_by"] = None
             extra["max_budget_can_bind"] = False
-        extra["optional_cli_flags_used"] = sorted(f for f in flags if f.startswith("--"))
+        extra["optional_cli_flags_used"] = sorted(
+            f for f in flags if f.startswith("--")
+        )
 
     return _finish_routing(
         args,
@@ -1103,9 +1109,9 @@ def cmd_staleness(args: argparse.Namespace) -> int:
             "guest has no user-level skills at all."
         )
 
-
     passes = (
-        "run twice" if args.attempts <= 1
+        "run twice"
+        if args.attempts <= 1
         else f"run {args.attempts} time(s) on each side"
     )
     print(f"[staleness] {len(gradable)} case(s), {passes}", flush=True)
@@ -1127,13 +1133,18 @@ def cmd_staleness(args: argparse.Namespace) -> int:
         # share is what stops the second one.
         with usage.leg("graded") as graded_leg:
             with_skill = _run_behavioral(
-                args, skills, gradable,
+                args,
+                skills,
+                gradable,
                 config_dir=Path(graded_dir) if host else None,
             )
         graded_leg.finished = _within_deadline()
         with usage.leg("baseline") as baseline_leg:
             without = _run_behavioral(
-                args, skills, gradable, install=False,
+                args,
+                skills,
+                gradable,
+                install=False,
                 config_dir=Path(bare_dir) if host else None,
             )
         baseline_leg.finished = _within_deadline()
@@ -1666,7 +1677,9 @@ def build_parser() -> argparse.ArgumentParser:
     _add_routing_room_argument(select_parser)
     mode = select_parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--all", action="store_true", help="Every skill with a dataset.")
-    mode.add_argument("--changed", action="store_true", help="Read changed paths from stdin.")
+    mode.add_argument(
+        "--changed", action="store_true", help="Read changed paths from stdin."
+    )
     mode.add_argument(
         "--since",
         nargs=2,
@@ -1819,7 +1832,9 @@ def _configure(args: argparse.Namespace) -> None:
             if skill.strip():
                 settings["routing_room"] = skill
         config.use(
-            config.build(root, **settings, dataset_skills=datasets.skills_with_datasets())
+            config.build(
+                root, **settings, dataset_skills=datasets.skills_with_datasets()
+            )
         )
 
 

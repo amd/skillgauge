@@ -93,7 +93,4 @@ def samples_from_cases(
     cases: list[Case], skill_dir_for: "object", ctx: dict | None = None
 ) -> list:
     """Convert many cases. `skill_dir_for` maps a skill name to its directory."""
-    return [
-        sample_from_case(case, skill_dir_for(case.skill), ctx)
-        for case in cases
-    ]
+    return [sample_from_case(case, skill_dir_for(case.skill), ctx) for case in cases]

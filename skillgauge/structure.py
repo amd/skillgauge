@@ -138,10 +138,14 @@ def _frontmatter(text: str) -> tuple[dict | None, str, str]:
     """
     match = _FRONTMATTER.match(text)
     if match is None:
-        return None, "", (
-            "must open with a `---` YAML frontmatter block, closed by `---` on "
-            "a line of its own. Without it an agent has no name or description "
-            "to match a prompt against, so the skill is never loaded."
+        return (
+            None,
+            "",
+            (
+                "must open with a `---` YAML frontmatter block, closed by `---` on "
+                "a line of its own. Without it an agent has no name or description "
+                "to match a prompt against, so the skill is never loaded."
+            ),
         )
 
     import yaml  # noqa: PLC0415 -- importing this module stays cheap
@@ -155,9 +159,13 @@ def _frontmatter(text: str) -> tuple[dict | None, str, str]:
     except Exception as exc:  # noqa: BLE001 -- whatever safe_load raises is the frontmatter's fault
         return None, "", f"frontmatter is not valid YAML: {exc}"
     if not isinstance(declared, dict):
-        return None, "", (
-            "frontmatter must be a mapping holding at least `name` and "
-            "`description`."
+        return (
+            None,
+            "",
+            (
+                "frontmatter must be a mapping holding at least `name` and "
+                "`description`."
+            ),
         )
     return declared, match.group("body"), ""
 
@@ -170,8 +178,7 @@ def _name_errors(name: object, skill: str) -> list[str]:
     shown = _shortened(name)
     if len(name) > MAX_NAME_LENGTH:
         found.append(
-            f"`name` is {len(name)} characters; the format allows "
-            f"{MAX_NAME_LENGTH}."
+            f"`name` is {len(name)} characters; the format allows {MAX_NAME_LENGTH}."
         )
     if not _NAME.match(name):
         found.append(
@@ -284,8 +291,7 @@ def _required_errors(skill: str, folder: Path, cfg: config.Config) -> list[str]:
         path = folder.joinpath(*relative.split("/"))
         if not path.is_file():
             found.append(
-                f"{skill}: no `{relative}`, which every skill in this repo has "
-                "to ship."
+                f"{skill}: no `{relative}`, which every skill in this repo has to ship."
             )
             continue
         if not cfg.skill_sections:
@@ -330,4 +336,3 @@ def sections(text: str) -> dict[str, str]:
     if title is not None:
         found[title] = "\n".join(body).strip()
     return found
-

@@ -406,7 +406,9 @@ def _observe(sample, skills: list[str]) -> tuple[str | None, int, int]:
         name = (getattr(call, "function", "") or "").lower()
         if name in routing_core.BOOKKEEPING_TOOLS:
             continue
-        arguments = json.dumps(getattr(call, "arguments", None) or {}, ensure_ascii=False)
+        arguments = json.dumps(
+            getattr(call, "arguments", None) or {}, ensure_ascii=False
+        )
         if routing_core._is_skills_inspection(arguments, skills):
             inspection_calls += 1
         else:
@@ -448,7 +450,9 @@ def _spoke(sample) -> bool:
     return any(True for _ in _assistant_messages(sample))
 
 
-def _error_outcome(case: Case, detail: str, stop_reason: str = "error") -> routing_core.Outcome:
+def _error_outcome(
+    case: Case, detail: str, stop_reason: str = "error"
+) -> routing_core.Outcome:
     """A case that could not be graded, kept out of the accuracy it would skew."""
     return routing_core.Outcome(
         id=case.id,
@@ -534,7 +538,9 @@ def _outcomes(log, cases: list[Case], skills: list[str]) -> list[routing_core.Ou
 
     if not log.samples:
         detail = failure or "the task produced no samples"
-        return [_error_outcome(case, f"inspect task failed: {detail}") for case in cases]
+        return [
+            _error_outcome(case, f"inspect task failed: {detail}") for case in cases
+        ]
 
     outcomes: list[routing_core.Outcome] = []
     for sample in log.samples:
@@ -679,7 +685,11 @@ def _solver(
     return chain(
         _install_room_solver(routing_set, subject.skills_dir),
         no_sandbox.harness_solver(
-            subject, model, effort, room[0], config_dir,
+            subject,
+            model,
+            effort,
+            room[0],
+            config_dir,
             subject.cost_flags(max_budget_usd),
             # Names, not the paths `room` holds: the rule matches what a tool
             # call named against the room's membership, which is how the
@@ -738,7 +748,8 @@ def routing_decision(
     it proposed and declines it, so the work never happens.
     """
     hit = routing_core.detect_activation(
-        _activation_event_from(function, arguments), room,
+        _activation_event_from(function, arguments),
+        room,
         allow_body_path=ALLOW_BODY_PATH,
     )
     if hit:
@@ -808,8 +819,12 @@ def routing_approver(
             tally.inspections = store().get(INSPECTIONS_SEEN, 0)
 
             decision, reason = routing_decision(
-                call.function, call.arguments or {}, room,
-                tally, max_tool_calls, max_inspection_calls,
+                call.function,
+                call.arguments or {},
+                room,
+                tally,
+                max_tool_calls,
+                max_inspection_calls,
             )
 
             store().set(TOOLS_SEEN, tally.tools)
@@ -857,8 +872,12 @@ def host_stop_when_factory(
                 if not isinstance(arguments, dict):
                     arguments = {}
                 decision, reason = routing_decision(
-                    function, arguments, room,
-                    tally, max_tool_calls, max_inspection_calls,
+                    function,
+                    arguments,
+                    room,
+                    tally,
+                    max_tool_calls,
+                    max_inspection_calls,
                 )
                 if decision == "terminate":
                     return reason
@@ -1012,7 +1031,12 @@ def build_task(
         name="routing",
         dataset=[_sample_from_case(case) for case in cases],
         solver=_solver(
-            engine, routing_set, model, effort, config_dir, max_budget_usd,
+            engine,
+            routing_set,
+            model,
+            effort,
+            config_dir,
+            max_budget_usd,
             budget_for(engine, max_tool_calls),
             budget_for(engine, max_inspection_calls),
             harness,
@@ -1217,16 +1241,37 @@ def run(
 
 
 def _evaluate(
-    inspect_eval, cases, routing_set, model, effort, engine, resolved, config_dir,
-    case_timeout=None, max_tool_calls=None, max_inspection_calls=None,
-    max_budget_usd=None, jobs=None, log_dir=None, harness=None,
+    inspect_eval,
+    cases,
+    routing_set,
+    model,
+    effort,
+    engine,
+    resolved,
+    config_dir,
+    case_timeout=None,
+    max_tool_calls=None,
+    max_inspection_calls=None,
+    max_budget_usd=None,
+    jobs=None,
+    log_dir=None,
+    harness=None,
 ):
     """Run the task. Split out so `run` reads as a sequence of decisions."""
     return behavioral.run_eval(
         inspect_eval,
         build_task(
-            cases, routing_set, model, effort, engine, config_dir, case_timeout,
-            max_tool_calls, max_inspection_calls, max_budget_usd, harness,
+            cases,
+            routing_set,
+            model,
+            effort,
+            engine,
+            config_dir,
+            case_timeout,
+            max_tool_calls,
+            max_inspection_calls,
+            max_budget_usd,
+            harness,
         ),
         model=resolved,
         model_args=models.model_args(resolved),

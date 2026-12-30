@@ -59,8 +59,6 @@ class BehaviorOutcome:
 # --------------------------------------------------------------------------
 
 
-
-
 def expand(text: str, ctx: dict) -> str:
     """Substitute ``{name}`` placeholders from `ctx`.
 
@@ -76,10 +74,6 @@ def expand(text: str, ctx: dict) -> str:
 # --------------------------------------------------------------------------
 # Running and grading
 # --------------------------------------------------------------------------
-
-
-
-
 
 
 def summarize(outcomes: list[BehaviorOutcome], meta: dict) -> dict:
@@ -107,8 +101,6 @@ def summarize(outcomes: list[BehaviorOutcome], meta: dict) -> dict:
         "per_skill": per_skill,
         "cases": [asdict(o) for o in outcomes],
     }
-
-
 
 
 def _isolation_note(meta: dict) -> str:
@@ -160,7 +152,9 @@ def render_markdown(summary: dict) -> str:
         for case in failures:
             if case["error"]:
                 detail = case["error"].replace("|", "\\|").replace("\n", " ")
-                lines.append(f"| `{case['id']}` | error | (run failed) | {detail[:160]} |")
+                lines.append(
+                    f"| `{case['id']}` | error | (run failed) | {detail[:160]} |"
+                )
             for check in case["checks"]:
                 if check["passed"]:
                     continue

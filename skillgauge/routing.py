@@ -99,7 +99,14 @@ def is_provider_error(message: str | None) -> bool:
     return any(sign in lowered for sign in PROVIDER_ERROR_SIGNS)
 
 
-VERDICTS = ("correct_trigger", "true_negative", "missed_trigger", "wrong_skill", "false_trigger", "error")
+VERDICTS = (
+    "correct_trigger",
+    "true_negative",
+    "missed_trigger",
+    "wrong_skill",
+    "false_trigger",
+    "error",
+)
 PASSING_VERDICTS = {"correct_trigger", "true_negative"}
 
 # Stop reasons that leave the routing decision unknown rather than observed.
@@ -127,8 +134,6 @@ class Outcome:
     # folded into `verdict` so the verdict vocabulary stays about routing, and
     # so a reader can subtract these without re-parsing error strings.
     degraded: bool = False
-
-
 
 
 def _capped_timeout(seconds: float) -> float:
@@ -243,7 +248,11 @@ def init_skills(event: dict, skills: list[str]) -> list[str] | None:
         if not isinstance(entries, list):
             continue
         for entry in entries:
-            text = entry if isinstance(entry, str) else json.dumps(entry, ensure_ascii=False)
+            text = (
+                entry
+                if isinstance(entry, str)
+                else json.dumps(entry, ensure_ascii=False)
+            )
             hit = _match_skill(text, skills)
             if hit and hit not in seen:
                 seen.append(hit)
@@ -313,7 +322,9 @@ def _is_skills_inspection(tool_input: str, skills: list[str]) -> bool:
     return any(f"skills/{skill.lower()}/" in haystack for skill in skills)
 
 
-def detect_activation(event: dict, skills: list[str], allow_body_path: bool = True) -> str | None:
+def detect_activation(
+    event: dict, skills: list[str], allow_body_path: bool = True
+) -> str | None:
     """The skill this event activates, or None.
 
     Only the agent's own tool calls count. Tool *results* and assistant prose
@@ -366,23 +377,13 @@ def detect_activation(event: dict, skills: list[str], allow_body_path: bool = Tr
     # Some builds announce an activation as a system event instead of a tool
     # call. Same joined-path rule, and init is excluded because it enumerates
     # every installed skill by design.
-    if allow_body_path and event.get("type") == "system" and event.get("subtype") != "init":
+    if (
+        allow_body_path
+        and event.get("type") == "system"
+        and event.get("subtype") != "init"
+    ):
         return _skill_from_body_path(json.dumps(event, ensure_ascii=False), skills)
     return None
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def classify(expect: str | None, observed: str | None) -> str:
@@ -391,8 +392,6 @@ def classify(expect: str | None, observed: str | None) -> str:
     if expect is None:
         return "false_trigger"
     return "correct_trigger" if observed == expect else "wrong_skill"
-
-
 
 
 def near_a_limit(outcome: "Outcome", meta: dict) -> bool:
@@ -628,7 +627,9 @@ def render_markdown(summary: dict) -> str:
 
     # Errors get their own section: a crashed run says nothing about routing,
     # so listing it as a routing failure would be misleading.
-    failures = [c for c in summary["cases"] if not c["passed"] and c["verdict"] != "error"]
+    failures = [
+        c for c in summary["cases"] if not c["passed"] and c["verdict"] != "error"
+    ]
     lines += ["", "### Routing failures", ""]
     if not failures:
         lines.append("None. Every graded prompt routed as expected.")

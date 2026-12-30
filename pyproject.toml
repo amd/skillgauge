@@ -110,3 +110,25 @@ packages = ["skillgauge", "skillgauge.engine", "skillgauge.harness"]
 
 [tool.setuptools.package-data]
 skillgauge = ["data/*.json", "schema/*.json"]
+
+[tool.ruff]
+# Formatting only. The lint selection is the two rules the `Unused imports and
+# locals` job names on its own command line, and is deliberately not set here:
+# a wider selection is a separate decision, and putting one in this file would
+# make it look taken.
+#
+# The format is Ruff's defaults -- 88 columns, double quotes -- with nothing
+# configured on top, which is the same style `ROCm/rocm-cli` settled on. There
+# is no third option to argue about, which is the point.
+#
+# `required-version` is what makes the pin real away from CI. Ruff's formatter
+# output changes between releases, so an unpinned local run can produce a tree
+# this repo's `Formatting` job then rejects, with nothing saying why. A version
+# that does not match refuses to run instead, and names the one that does.
+#
+# It applies to every invocation, `ruff check` as much as `ruff format`, so a
+# bump is every place the version is written down, which a grep for the
+# current one finds: this line, the `version:` on both ruff steps in
+# `.github/workflows/selftest.yml`, the `uvx ruff@` command in that workflow's
+# failure message, and the same command in `CONTRIBUTING.md`.
+required-version = "0.17.6"

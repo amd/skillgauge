@@ -203,7 +203,10 @@ class Copilot(Harness):
             # the shim and leaves the program running with the pipe open.
             proc = _run_bounded(
                 [executable, "skill", "list", "--json"],
-                stdin="", cwd=workspace, env=dict(env), timeout=timeout,
+                stdin="",
+                cwd=workspace,
+                env=dict(env),
+                timeout=timeout,
             )
             listed = json.loads(proc.stdout or "")
         except (OSError, subprocess.SubprocessError, ValueError, TypeError):
@@ -238,11 +241,20 @@ class Copilot(Harness):
 
             if kind == "tool.execution_start":
                 call_id, name = data.get("toolCallId"), data.get("toolName")
-                if not (isinstance(call_id, str) and call_id and isinstance(name, str) and name):
+                if not (
+                    isinstance(call_id, str)
+                    and call_id
+                    and isinstance(name, str)
+                    and name
+                ):
                     return []
                 started.add(call_id)
                 arguments = data.get("arguments")
-                return [_tool_use(call_id, name, arguments if isinstance(arguments, dict) else {})]
+                return [
+                    _tool_use(
+                        call_id, name, arguments if isinstance(arguments, dict) else {}
+                    )
+                ]
 
             if kind == "tool.execution_complete":
                 call_id = data.get("toolCallId")

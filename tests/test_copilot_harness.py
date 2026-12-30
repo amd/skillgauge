@@ -56,12 +56,15 @@ class TestTheCommand(unittest.TestCase):
             self.command(model="claude-sonnet-5.5", effort="high"),
             [
                 "copilot",
-                "--output-format", "json",
+                "--output-format",
+                "json",
                 "--allow-all",
                 "--no-ask-user",
                 "--disable-builtin-mcps",
-                "--model", "claude-sonnet-5.5",
-                "--reasoning-effort", "high",
+                "--model",
+                "claude-sonnet-5.5",
+                "--reasoning-effort",
+                "high",
             ],
         )
 
@@ -77,8 +80,10 @@ class TestTheCommand(unittest.TestCase):
         self.assertNotIn("--reasoning-effort", command)
 
     def test_the_callers_flags_come_last(self) -> None:
-        self.assertEqual(self.command(extra_flags=("--log-level", "none"))[-2:],
-                         ["--log-level", "none"])
+        self.assertEqual(
+            self.command(extra_flags=("--log-level", "none"))[-2:],
+            ["--log-level", "none"],
+        )
 
 
 class TestTheEnvironment(unittest.TestCase):
@@ -102,7 +107,9 @@ class TestTheEnvironment(unittest.TestCase):
             os.environ["COPILOT_AUTO_UPDATE"] = "true"
             self.assertEqual(self.env()["COPILOT_AUTO_UPDATE"], "true")
 
-    def test_the_credential_is_the_runners_to_supply_not_the_harnesss_to_carry(self) -> None:
+    def test_the_credential_is_the_runners_to_supply_not_the_harnesss_to_carry(
+        self,
+    ) -> None:
         # Not in what the harness sets, so a container is not handed the host's
         # token by default; on the host the runner's environment goes underneath.
         spec = harness.RunSpec(workspace="ws", prompt="p")
@@ -128,7 +135,8 @@ class TestWhatTheRecordingBecomes(unittest.TestCase):
         # The shell call was denied by a permission rule and is still a call:
         # what the agent tried is what an expectation about it is graded on.
         self.assertEqual(
-            [name for name, _ in tool_calls(self.events)], ["skill", "powershell", "grep"]
+            [name for name, _ in tool_calls(self.events)],
+            ["skill", "powershell", "grep"],
         )
         self.assertEqual(tool_calls(self.events)[1][1]["command"], "rocm --version")
 
@@ -193,15 +201,25 @@ class TestShapesTheRecordingsDoNotHave(unittest.TestCase):
     def test_a_sub_agents_message_is_not_the_answer(self) -> None:
         events = self.run_events(
             {"type": "assistant.message", "data": {"content": "the answer"}},
-            {"type": "assistant.message", "agentId": "sub-1", "data": {"content": "side note"}},
+            {
+                "type": "assistant.message",
+                "agentId": "sub-1",
+                "data": {"content": "side note"},
+            },
             {"type": "result", "exitCode": 0},
         )
         self.assertEqual(events[-1]["result"], "the answer")
 
     def test_a_stream_that_never_finished_is_not_a_completed_run(self) -> None:
         events = self.run_events(
-            {"type": "tool.execution_start",
-             "data": {"toolCallId": "c1", "toolName": "skill", "arguments": {"skill": "a"}}},
+            {
+                "type": "tool.execution_start",
+                "data": {
+                    "toolCallId": "c1",
+                    "toolName": "skill",
+                    "arguments": {"skill": "a"},
+                },
+            },
         )
         self.assertFalse(no_sandbox.run_completed(events)[0])
 
@@ -210,13 +228,29 @@ class TestShapesTheRecordingsDoNotHave(unittest.TestCase):
         # results to calls by position, so one orphan would shift every later
         # result onto the wrong call.
         events = self.run_events(
-            None, 3, "text", [1], True,
+            None,
+            3,
+            "text",
+            [1],
+            True,
             {"type": "tool.execution_start", "data": "not an object"},
-            {"type": "tool.execution_start", "data": {"toolCallId": "", "toolName": "skill"}},
-            {"type": "session.usage_checkpoint", "data": {"accountingSnapshot": "text"}},
-            {"type": "session.usage_checkpoint", "data": {"accountingSnapshot": {"modelMetrics": [1]}}},
+            {
+                "type": "tool.execution_start",
+                "data": {"toolCallId": "", "toolName": "skill"},
+            },
+            {
+                "type": "session.usage_checkpoint",
+                "data": {"accountingSnapshot": "text"},
+            },
+            {
+                "type": "session.usage_checkpoint",
+                "data": {"accountingSnapshot": {"modelMetrics": [1]}},
+            },
             {"type": "tool.execution_complete"},
-            {"type": "tool.execution_complete", "data": {"toolCallId": "never-started"}},
+            {
+                "type": "tool.execution_complete",
+                "data": {"toolCallId": "never-started"},
+            },
             {"type": "session.usage_checkpoint", "data": {"accountingSnapshot": None}},
             {"type": "result", "exitCode": 0},
         )
@@ -225,31 +259,72 @@ class TestShapesTheRecordingsDoNotHave(unittest.TestCase):
 
     def test_an_orphaned_result_does_not_shift_the_pairing(self) -> None:
         events = self.run_events(
-            {"type": "tool.execution_complete", "data": {"toolCallId": "ghost", "success": True}},
-            {"type": "tool.execution_start", "data": {"toolCallId": "c1", "toolName": "skill", "arguments": {"skill": "a"}}},
-            {"type": "tool.execution_complete", "data": {"toolCallId": "c1", "success": True, "result": {"content": "one"}}},
+            {
+                "type": "tool.execution_complete",
+                "data": {"toolCallId": "ghost", "success": True},
+            },
+            {
+                "type": "tool.execution_start",
+                "data": {
+                    "toolCallId": "c1",
+                    "toolName": "skill",
+                    "arguments": {"skill": "a"},
+                },
+            },
+            {
+                "type": "tool.execution_complete",
+                "data": {
+                    "toolCallId": "c1",
+                    "success": True,
+                    "result": {"content": "one"},
+                },
+            },
             {"type": "result", "exitCode": 0},
         )
         results = [
             block["content"]
-            for event in events if event["type"] == "user"
+            for event in events
+            if event["type"] == "user"
             for block in event["message"]["content"]
         ]
         self.assertEqual(results, ["one"])
 
     def test_fields_of_the_wrong_type_do_not_raise(self) -> None:
         events = self.run_events(
-            {"type": "tool.execution_start", "data": {"toolCallId": "c1", "toolName": "t"}},
-            {"type": "tool.execution_complete", "data": {"toolCallId": "c1", "success": True, "result": "a string"}},
-            {"type": "tool.execution_start", "data": {"toolCallId": "c2", "toolName": "t"}},
-            {"type": "tool.execution_complete", "data": {"toolCallId": "c2", "success": False, "error": "a string"}},
-            {"type": "session.usage_checkpoint", "data": {"accountingSnapshot": {"modelMetrics": {
-                "m": {"usage": {"inputTokens": "many", "outputTokens": None}}}}}},
+            {
+                "type": "tool.execution_start",
+                "data": {"toolCallId": "c1", "toolName": "t"},
+            },
+            {
+                "type": "tool.execution_complete",
+                "data": {"toolCallId": "c1", "success": True, "result": "a string"},
+            },
+            {
+                "type": "tool.execution_start",
+                "data": {"toolCallId": "c2", "toolName": "t"},
+            },
+            {
+                "type": "tool.execution_complete",
+                "data": {"toolCallId": "c2", "success": False, "error": "a string"},
+            },
+            {
+                "type": "session.usage_checkpoint",
+                "data": {
+                    "accountingSnapshot": {
+                        "modelMetrics": {
+                            "m": {
+                                "usage": {"inputTokens": "many", "outputTokens": None}
+                            }
+                        }
+                    }
+                },
+            },
             {"type": "result", "exitCode": 0},
         )
         contents = [
             block["content"]
-            for event in events if event["type"] == "user"
+            for event in events
+            if event["type"] == "user"
             for block in event["message"]["content"]
         ]
         self.assertEqual(contents, ["", ""])
@@ -258,13 +333,19 @@ class TestShapesTheRecordingsDoNotHave(unittest.TestCase):
     def test_tokens_are_summed_across_models(self) -> None:
         usage_event = {
             "type": "session.usage_checkpoint",
-            "data": {"accountingSnapshot": {"modelMetrics": {
-                "model-a": {"usage": {"inputTokens": 10, "outputTokens": 1}},
-                "model-b": {"usage": {"inputTokens": 5, "outputTokens": 2}},
-            }}},
+            "data": {
+                "accountingSnapshot": {
+                    "modelMetrics": {
+                        "model-a": {"usage": {"inputTokens": 10, "outputTokens": 1}},
+                        "model-b": {"usage": {"inputTokens": 5, "outputTokens": 2}},
+                    }
+                }
+            },
         }
         [spent, _] = self.run_events(usage_event, {"type": "result", "exitCode": 0})
-        self.assertEqual(spent["message"]["usage"], {"input_tokens": 15, "output_tokens": 3})
+        self.assertEqual(
+            spent["message"]["usage"], {"input_tokens": 15, "output_tokens": 3}
+        )
 
     def test_a_run_that_reported_no_tokens_adds_no_usage_event(self) -> None:
         events = self.run_events({"type": "result", "exitCode": 0})
@@ -301,7 +382,11 @@ class TestTheRecordingThroughTheEnginesStream(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_routing_decision_stops_the_run_at_the_skill_call(self) -> None:
         def stop_when(event: dict) -> str | None:
-            return "activated" if routing.detect_activation(event, ["rocm-doctor"]) else None
+            return (
+                "activated"
+                if routing.detect_activation(event, ["rocm-doctor"])
+                else None
+            )
 
         events, reason, _, _ = await self.replay(stop_when)
         self.assertEqual(reason, "activated")
@@ -321,7 +406,8 @@ class TestTheMessagesTheScorersRead(unittest.TestCase):
             translate(recorded("trigger")), "the prompt"
         )
         calls = [
-            call.function for message in messages
+            call.function
+            for message in messages
             for call in getattr(message, "tool_calls", None) or []
         ]
         self.assertEqual(calls, ["skill", "powershell", "grep"])

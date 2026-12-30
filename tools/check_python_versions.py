@@ -57,9 +57,15 @@ def declared():
         for c in meta["classifiers"]
         if (m := re.fullmatch(r"Programming Language :: Python :: (3\.\d+)", c))
     }
-    ci = _read(".github/workflows/selftest.yml", r"python:\s*\[([^\]]+)\]", "the `python: [...]` matrix")
+    ci = _read(
+        ".github/workflows/selftest.yml",
+        r"python:\s*\[([^\]]+)\]",
+        "the `python: [...]` matrix",
+    )
     matrix = set(re.findall(r"\d+\.\d+", ci.group(1)))
-    badge = _read("README.md", r"Python-(3\.\d+)(?:\+|%2B)", "the Python-3.N+ badge").group(1)
+    badge = _read(
+        "README.md", r"Python-(3\.\d+)(?:\+|%2B)", "the Python-3.N+ badge"
+    ).group(1)
     return floor.group(1), classified, matrix, badge
 
 
@@ -85,21 +91,31 @@ def supported_upstream(cycles, today):
 def problems(floor, classified, matrix, badge, alive=None, pending=PENDING):
     errors = []
     if min(classified, key=_minor, default=None) != floor:
-        errors.append(f"lowest classifier is not the floor {floor}: {sorted(classified, key=_minor)}")
+        errors.append(
+            f"lowest classifier is not the floor {floor}: {sorted(classified, key=_minor)}"
+        )
     if classified != matrix:
         errors.append(f"classifiers {sorted(classified)} != CI matrix {sorted(matrix)}")
     if badge != floor:
         errors.append(f"README badge says {badge}+, floor is {floor}")
     if alive is not None:
         if floor not in alive:
-            errors.append(f"floor {floor} is end-of-life; supported upstream: {sorted(alive, key=_minor)}")
+            errors.append(
+                f"floor {floor} is end-of-life; supported upstream: {sorted(alive, key=_minor)}"
+            )
         undeclared = alive - classified - set(pending)
         if undeclared:
-            errors.append(f"supported upstream but not declared: {sorted(undeclared, key=_minor)}")
+            errors.append(
+                f"supported upstream but not declared: {sorted(undeclared, key=_minor)}"
+            )
         if set(pending) & classified:
-            errors.append(f"declared although listed as pending: {sorted(set(pending) & classified, key=_minor)}")
+            errors.append(
+                f"declared although listed as pending: {sorted(set(pending) & classified, key=_minor)}"
+            )
         if classified - alive:
-            errors.append(f"declared but end-of-life or unreleased: {sorted(classified - alive, key=_minor)}")
+            errors.append(
+                f"declared but end-of-life or unreleased: {sorted(classified - alive, key=_minor)}"
+            )
     return errors
 
 
@@ -107,7 +123,9 @@ def main():
     floor, classified, matrix, badge = declared()
     alive = None
     if "--eol" in sys.argv:
-        with urllib.request.urlopen("https://endoflife.date/api/python.json", timeout=30) as r:
+        with urllib.request.urlopen(
+            "https://endoflife.date/api/python.json", timeout=30
+        ) as r:
             cycles = json.load(r)
         alive = supported_upstream(cycles, datetime.date.today().isoformat())
     errors = problems(floor, classified, matrix, badge, alive)

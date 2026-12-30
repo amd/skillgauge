@@ -158,7 +158,9 @@ def run_claude(
             sys.stderr.write(proc.stderr)
         if stdout:
             sys.stderr.write(stdout + "\n")
-        sys.exit(f"error: claude exited with code {proc.returncode} and produced no JSON output")
+        sys.exit(
+            f"error: claude exited with code {proc.returncode} and produced no JSON output"
+        )
 
     return elapsed, payload
 
@@ -202,13 +204,17 @@ def print_human(result: EvalResult) -> None:
     print("=" * 60)
     print("Claude Code Eval Result")
     print("=" * 60)
-    print(f"Prompt:           {result.prompt[:120]}{'...' if len(result.prompt) > 120 else ''}")
+    print(
+        f"Prompt:           {result.prompt[:120]}{'...' if len(result.prompt) > 120 else ''}"
+    )
     print(f"Model:            {result.model or '(default)'}")
     print(f"Effort:           {result.effort or '(default)'}")
     print(f"Skill:            {result.skill or '(none)'}")
     print(f"Wall time:        {result.wall_time_s:.3f} s")
     if result.duration_ms is not None:
-        print(f"Reported time:    {result.duration_ms / 1000:.3f} s (api: {(result.duration_api_ms or 0) / 1000:.3f} s)")
+        print(
+            f"Reported time:    {result.duration_ms / 1000:.3f} s (api: {(result.duration_api_ms or 0) / 1000:.3f} s)"
+        )
     print(f"Turns:            {result.num_turns}")
     print(f"Input tokens:     {result.input_tokens}")
     print(f"  + cache write:  {result.cache_creation_input_tokens}")
@@ -225,8 +231,12 @@ def print_human(result: EvalResult) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run a prompt on Claude Code and measure time + tokens.")
-    parser.add_argument("prompt", nargs="?", help="The prompt to send (use '-' to read from stdin).")
+    parser = argparse.ArgumentParser(
+        description="Run a prompt on Claude Code and measure time + tokens."
+    )
+    parser.add_argument(
+        "prompt", nargs="?", help="The prompt to send (use '-' to read from stdin)."
+    )
     parser.add_argument("--prompt-file", help="Read the prompt from a file.")
     parser.add_argument(
         "--model",
@@ -281,7 +291,11 @@ def main() -> None:
             "run commands (otherwise claude -p degrades to memory-only answers)."
         ),
     )
-    parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON to stdout instead of the human-readable summary.")
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON to stdout instead of the human-readable summary.",
+    )
     parser.add_argument(
         "--output",
         help=(

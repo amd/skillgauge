@@ -65,8 +65,15 @@ def run_leg(leg: str, engine: str, passthrough: list[str], label: str) -> dict:
     """Run one leg on one engine and return its JSON report."""
     out = Path(tempfile.mkdtemp(prefix="benchmark-")) / f"{label}.json"
     cmd = [
-        sys.executable, "-m", "skillgauge", leg,
-        "--engine", engine, "--output", str(out), *passthrough,
+        sys.executable,
+        "-m",
+        "skillgauge",
+        leg,
+        "--engine",
+        engine,
+        "--output",
+        str(out),
+        *passthrough,
     ]
     print(f"[benchmark] {label}: {' '.join(cmd)}", flush=True)
     # A failing leg is a result, not an error: a run where cases fail still
@@ -192,7 +199,10 @@ def render(result: dict) -> str:
             "",
         ]
 
-    lines += ["| Run | Wall time | Model calls | Tokens | Cost |", "| --- | --- | --- | --- | --- |"]
+    lines += [
+        "| Run | Wall time | Model calls | Tokens | Cost |",
+        "| --- | --- | --- | --- | --- |",
+    ]
     for label in ("baseline", "candidate"):
         s = result["spend"][label]
         lines.append(
@@ -204,15 +214,21 @@ def render(result: dict) -> str:
 
     lines += ["", "### Cases that flipped", ""]
     if not comparison["flips"]:
-        lines.append("None. Every shared case reached the same verdict on both engines.")
+        lines.append(
+            "None. Every shared case reached the same verdict on both engines."
+        )
     else:
         lines += [
             f"| Case | Direction | `{base}` | `{cand}` |",
             "| --- | --- | --- | --- |",
         ]
         for flip in comparison["flips"]:
-            left = flip["baseline_verdict"] or ("pass" if flip["baseline_passed"] else "fail")
-            right = flip["candidate_verdict"] or ("pass" if flip["candidate_passed"] else "fail")
+            left = flip["baseline_verdict"] or (
+                "pass" if flip["baseline_passed"] else "fail"
+            )
+            right = flip["candidate_verdict"] or (
+                "pass" if flip["candidate_passed"] else "fail"
+            )
             lines.append(f"| `{flip['id']}` | {flip['direction']} | {left} | {right} |")
 
     for key, heading in (

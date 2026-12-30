@@ -61,7 +61,8 @@ def _kill_tree(proc: subprocess.Popen) -> None:
         if os.name == "nt":
             subprocess.run(
                 ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
             )
         else:
             import signal
@@ -85,8 +86,16 @@ def _run_bounded(
     else:
         spawn["start_new_session"] = True
     proc = subprocess.Popen(
-        cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        cwd=cwd, env=env, text=True, encoding="utf-8", errors="replace", **spawn,
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=cwd,
+        env=env,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        **spawn,
     )
     try:
         out, err = proc.communicate(stdin, timeout=timeout)
@@ -188,8 +197,11 @@ class Harness(ABC):
         if executable not in _VERSIONS:
             try:
                 proc = subprocess.run(
-                    [executable, "--version"], capture_output=True, text=True,
-                    encoding="utf-8", timeout=30,
+                    [executable, "--version"],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=30,
                 )
                 lines = [line.strip() for line in (proc.stdout or "").splitlines()]
                 _VERSIONS[executable] = next((line for line in lines if line), None)
@@ -217,17 +229,23 @@ class Harness(ABC):
                 return False, bound.message()
             timeout = min(timeout, leftover)
 
-        with tempfile.TemporaryDirectory(prefix="skillgauge-preflight-") as workspace, \
-                tempfile.TemporaryDirectory(prefix="skillgauge-preflight-home-") as home:
+        with (
+            tempfile.TemporaryDirectory(prefix="skillgauge-preflight-") as workspace,
+            tempfile.TemporaryDirectory(prefix="skillgauge-preflight-home-") as home,
+        ):
             spec = RunSpec(
-                workspace=workspace, prompt=PREFLIGHT_PROMPT, model=model,
+                workspace=workspace,
+                prompt=PREFLIGHT_PROMPT,
+                model=model,
                 config_dir=home,
             )
             try:
                 proc = _run_bounded(
                     self.host_command(spec),
                     stdin=PREFLIGHT_PROMPT if self.prompt_on_stdin else "",
-                    cwd=workspace, env=self.host_env(spec), timeout=timeout,
+                    cwd=workspace,
+                    env=self.host_env(spec),
+                    timeout=timeout,
                 )
             except subprocess.TimeoutExpired:
                 return False, (
@@ -235,7 +253,9 @@ class Harness(ABC):
                     "(is the network reachable?)"
                 )
         if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+            detail = (
+                proc.stderr or proc.stdout or f"exit code {proc.returncode}"
+            ).strip()
             return False, detail[:500]
         return True, "ok"
 
@@ -261,17 +281,24 @@ class Harness(ABC):
                 raise CompletionError(bound.message())
             timeout = min(timeout, leftover)
 
-        with tempfile.TemporaryDirectory(prefix="skillgauge-judge-") as workspace, \
-                tempfile.TemporaryDirectory(prefix="skillgauge-judge-home-") as home:
+        with (
+            tempfile.TemporaryDirectory(prefix="skillgauge-judge-") as workspace,
+            tempfile.TemporaryDirectory(prefix="skillgauge-judge-home-") as home,
+        ):
             spec = RunSpec(
-                workspace=workspace, prompt=prompt, model=model,
-                config_dir=home, tool_free=True,
+                workspace=workspace,
+                prompt=prompt,
+                model=model,
+                config_dir=home,
+                tool_free=True,
             )
             try:
                 proc = _run_bounded(
                     self.host_command(spec),
                     stdin=prompt if self.prompt_on_stdin else "",
-                    cwd=workspace, env=self.host_env(spec), timeout=timeout,
+                    cwd=workspace,
+                    env=self.host_env(spec),
+                    timeout=timeout,
                 )
             except NotImplementedError as exc:
                 # A harness that is judged some other way refuses the tool-free
@@ -282,7 +309,9 @@ class Harness(ABC):
                     f"{self.binary} gave no answer within {timeout:g}s"
                 ) from None
         if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+            detail = (
+                proc.stderr or proc.stdout or f"exit code {proc.returncode}"
+            ).strip()
             raise CompletionError(detail[:500])
 
         normalize = self.normalizer()

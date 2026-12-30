@@ -12,6 +12,7 @@ SPDX-License-Identifier: MIT
 
 - [ ] Behavior this PR changes is covered by tests under `tests/`, and `python -m unittest discover -s tests -t .` passes locally.
 - [ ] `ruff check --select F401,F841 skillgauge tests tools` passes.
+- [ ] `ruff format --check .` passes; `ruff format .` is what fixes it. `pyproject.toml` pins the ruff version both of those checks need.
 - [ ] A changed flag, workflow input, report format or dataset schema is updated in `README.md` and the matching page under `docs/`, and `python -m skillgauge structural --docs '*.md,docs/**/*.md'` passes.
 - [ ] New files carry the SPDX license header.
 - [ ] Commits are signed, and signed off with `git commit -s` as `CONTRIBUTING.md` asks.

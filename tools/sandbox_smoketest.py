@@ -144,16 +144,14 @@ def main() -> int:
 
     config.use(config.build(Path(args.repo).resolve(), skills_dir="*"))
 
-    cases = [
-        case
-        for case in datasets.load_dataset(args.skill)
-        if case.has_behavior
-    ]
+    cases = [case for case in datasets.load_dataset(args.skill) if case.has_behavior]
     if not cases:
         fail(f"{args.skill} has no case asserting anything, so nothing is proven")
 
     provider = sandbox_spec.provider()
-    print(f"[smoketest] {len(cases)} case(s), sandbox provider {provider!r}", flush=True)
+    print(
+        f"[smoketest] {len(cases)} case(s), sandbox provider {provider!r}", flush=True
+    )
 
     # Before anything runs: a graded run that silently dropped its sandbox
     # reports the same shape as one that kept it, and `local` is the host
@@ -209,7 +207,9 @@ def main() -> int:
 
     # A guest that cannot be listed reports the same shape as an agent that
     # produced nothing, so the difference is asserted rather than assumed.
-    unlistable = [c for c in checks if "could not list the sandbox" in (c.get("detail") or "")]
+    unlistable = [
+        c for c in checks if "could not list the sandbox" in (c.get("detail") or "")
+    ]
     if unlistable:
         fail(f"the sandbox could not be listed: {unlistable}")
 

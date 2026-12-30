@@ -152,8 +152,7 @@ def check_reachable(model: str, timeout: float = PROBE_TIMEOUT_S) -> tuple[bool,
         output = anyio.run(_probe, model, timeout)
     except TimeoutError:
         return False, (
-            f"model preflight timed out after {timeout:g}s "
-            "(is the network reachable?)"
+            f"model preflight timed out after {timeout:g}s (is the network reachable?)"
         )
     except Exception as exc:  # noqa: BLE001 -- the reason is the return value
         exc = _underlying(exc)

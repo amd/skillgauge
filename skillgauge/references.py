@@ -71,8 +71,7 @@ DEFAULT_JOBS = 16
 # hosts answer with a 403. The reference is fine; the greeting was the problem.
 _HEADERS = {
     "User-Agent": (
-        "Mozilla/5.0 (compatible; skillgauge/1.0; "
-        "+https://github.com/amd/skillgauge)"
+        "Mozilla/5.0 (compatible; skillgauge/1.0; +https://github.com/amd/skillgauge)"
     ),
     "Accept": "*/*",
 }
@@ -125,7 +124,9 @@ class Reference:
         parts = self.parts
         # `//host/path` inherits the page's scheme, which off a web page means
         # https; it is still a reference out to somebody else's server.
-        return parts.scheme in ("http", "https") or (not parts.scheme and bool(parts.netloc))
+        return parts.scheme in ("http", "https") or (
+            not parts.scheme and bool(parts.netloc)
+        )
 
     @property
     def url(self) -> str:
@@ -138,7 +139,9 @@ class Reference:
     def is_local(self) -> bool:
         """A path (or a bare anchor) in this repo, rather than a URL."""
         parts = self.parts
-        return not parts.scheme and not parts.netloc and bool(parts.path or parts.fragment)
+        return (
+            not parts.scheme and not parts.netloc and bool(parts.path or parts.fragment)
+        )
 
 
 def markdown_files(skills: list[str] | None = None) -> list[Path]:
@@ -410,7 +413,9 @@ def external_errors(
 
     workers = max(1, min(jobs, len(hosts)))
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        checked = [pair for batch in pool.map(check_host, hosts.values()) for pair in batch]
+        checked = [
+            pair for batch in pool.map(check_host, hosts.values()) for pair in batch
+        ]
 
     errors: list[str] = []
     for url, detail in sorted(checked):

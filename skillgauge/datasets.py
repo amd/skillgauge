@@ -137,7 +137,12 @@ DATASET_KEYS = {EVALUATIONS_KEY, "comment"}
 
 # JSON has no comments, so `note` is the sanctioned place for one. The runner
 # ignores it; without it owners annotate fields that are not free text.
-_STRING_LISTS = ("expected_behavior", "unexpected_behavior", "logs_contain", "files_exist")
+_STRING_LISTS = (
+    "expected_behavior",
+    "unexpected_behavior",
+    "logs_contain",
+    "files_exist",
+)
 
 
 @dataclass
@@ -229,7 +234,10 @@ def skills_with_datasets() -> list[str]:
 
 
 def routing_cases(
-    skills: list[str] | tuple[str, ...], errors: list[str] | None = None, *, extended: bool = False
+    skills: list[str] | tuple[str, ...],
+    errors: list[str] | None = None,
+    *,
+    extended: bool = False,
 ) -> list[Case]:
     """Every prompt a routing run over `skills` grades.
 
@@ -319,7 +327,9 @@ def _parse_case(
         lists[key] = [item.strip() for item in value]
 
     workspace = entry.get("workspace")
-    if workspace is not None and (not isinstance(workspace, str) or not workspace.strip()):
+    if workspace is not None and (
+        not isinstance(workspace, str) or not workspace.strip()
+    ):
         errors.append(f"{label} (`{case_id}`): `workspace` must be a directory path.")
         return None
 
@@ -354,7 +364,9 @@ def _parse_cases(
     where = source.name
 
     if not isinstance(payload, dict):
-        errors.append(f"{where}: top level must be an object with an `{EVALUATIONS_KEY}` array.")
+        errors.append(
+            f"{where}: top level must be an object with an `{EVALUATIONS_KEY}` array."
+        )
         return []
 
     unknown = sorted(set(payload) - DATASET_KEYS)
@@ -425,14 +437,20 @@ def load_shared_negatives(errors: list[str] | None = None) -> list[Case]:
     except json.JSONDecodeError as exc:
         collected.append(f"{SHARED_NEGATIVES.name}: invalid JSON: {exc}")
         payload = None
-    cases = _parse_cases(payload, None, SHARED_NEGATIVES, collected) if payload is not None else []
+    cases = (
+        _parse_cases(payload, None, SHARED_NEGATIVES, collected)
+        if payload is not None
+        else []
+    )
 
     if errors is None and collected:
         raise SystemExit("error: " + "\n       ".join(collected))
     return cases
 
 
-def load_all_cases(errors: list[str] | None = None, *, extended: bool = False) -> list[Case]:
+def load_all_cases(
+    errors: list[str] | None = None, *, extended: bool = False
+) -> list[Case]:
     """Every case in the repo: each skill's dataset plus the shared pool.
 
     What the structural checks survey. A routing run grades a subset of it
@@ -448,7 +466,9 @@ def load_all_cases(errors: list[str] | None = None, *, extended: bool = False) -
 
 def duplicate_ids(cases: list[Case]) -> list[str]:
     """Case ids used more than once. Ids are repo-wide because routing pools them."""
-    return sorted(cid for cid, count in Counter(c.id for c in cases).items() if count > 1)
+    return sorted(
+        cid for cid, count in Counter(c.id for c in cases).items() if count > 1
+    )
 
 
 def filter_cases(cases: list[Case], only: str) -> list[Case]:
@@ -501,7 +521,9 @@ def structural_errors(skills: list[str] | None = None) -> list[str]:
 
     for skill in scope:
         errors.extend(
-            tier0_errors(skill, [c for c in cases if c.skill == skill and not c.extended])
+            tier0_errors(
+                skill, [c for c in cases if c.skill == skill and not c.extended]
+            )
         )
         # A malformed machine.yml would schedule a job onto a pool with no
         # runners, which hangs rather than failing. Surface it here, where it
@@ -618,6 +640,7 @@ class Prerequisite:
         """The argv for `step` on `platform`, or None if none applies there."""
         commands = getattr(self, step)
         return commands.get(platform) or commands.get("*")
+
 
 # Keys this file used to hold, and what to do instead. `runner_type` named a
 # hardware class that a second file had to map onto runner labels; `labels`
@@ -850,7 +873,9 @@ def _prerequisite_gaps(
             continue
         for item in declared:
             missing = [
-                step for step in ("check", "install") if item.command(step, platform) is None
+                step
+                for step in ("check", "install")
+                if item.command(step, platform) is None
             ]
             if missing:
                 gaps.append(
@@ -901,14 +926,20 @@ def machine_prerequisites(skill: str) -> list[Prerequisite]:
         if unknown or missing:
             raise SystemExit(
                 f"error: {path}: `{where}` "
-                + (f"has unknown key(s): {', '.join(map(str, unknown))}. " if unknown else "")
+                + (
+                    f"has unknown key(s): {', '.join(map(str, unknown))}. "
+                    if unknown
+                    else ""
+                )
                 + (f"is missing {', '.join(missing)}. " if missing else "")
                 + "A prerequisite has `name`, `check` and `install`, and "
                 "optionally `env`."
             )
         name = entry["name"]
         if not isinstance(name, str) or not name.strip():
-            raise SystemExit(f"error: {path}: `{where}.name` must be a non-empty string.")
+            raise SystemExit(
+                f"error: {path}: `{where}.name` must be a non-empty string."
+            )
         if any(p.name == name.strip() for p in found):
             raise SystemExit(f"error: {path}: prerequisite `{name}` is declared twice.")
         check = _command(path, f"{where}.check", entry["check"])

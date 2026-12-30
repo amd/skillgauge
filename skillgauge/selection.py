@@ -190,11 +190,13 @@ def matrix_entries(
             # and drop the matrix for every skill after it. It is named with
             # the legs held back; the rest are still planned.
             print(exc, file=sys.stderr)
-            skipped.append({
-                "skill": skill,
-                "gate": "",
-                "error": str(exc).removeprefix("error: "),
-            })
+            skipped.append(
+                {
+                    "skill": skill,
+                    "gate": "",
+                    "error": str(exc).removeprefix("error: "),
+                }
+            )
             continue
         # Asking for a runner label is what makes a leg scoped: it is going on
         # hardware the repo singled out, which is also the hardware it rations
