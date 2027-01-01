@@ -886,6 +886,31 @@ class TestCommands(unittest.TestCase):
                 )
 
 
+class TestOutputTheConsoleCannotEncode(unittest.TestCase):
+    """A character outside the console's encoding must not end a run."""
+
+    def test_an_unencodable_character_is_escaped(self) -> None:
+        def handler(args: argparse.Namespace) -> int:
+            print("  [FAIL] first: 0/1 checks -- bad reply \ufffd", flush=True)
+            print("  [PASS] second: 1/1 checks, caf\u00e9", flush=True)
+            return 0
+
+        raw = io.BytesIO()
+        stdout = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+        with (
+            mock.patch.object(cli, "cmd_list_skills", handler),
+            mock.patch.object(sys, "stdout", stdout),
+        ):
+            code = cli.main(["list-skills"])
+            stdout.flush()
+
+        self.assertEqual(0, code)
+        written = raw.getvalue().decode("cp1252")
+        self.assertIn("bad reply \\ufffd", written)
+        # What the console can encode is left alone.
+        self.assertIn("second: 1/1 checks, caf\u00e9", written)
+
+
 class TestDeadline(unittest.TestCase):
     """The command-level --timeout, distinct from a routing case's own cap."""
 

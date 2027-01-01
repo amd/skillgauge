@@ -1823,7 +1823,21 @@ def _configure(args: argparse.Namespace) -> None:
         )
 
 
+def _escape_unencodable_output() -> None:
+    """Keep a character stdout cannot encode from ending the run.
+
+    Redirected stdout on Windows is usually cp1252 and strict, so one such
+    character in a case's error would lose every case after it. Python already
+    sets up stderr this way.
+    """
+    # Absent when stdout was replaced by something like a `StringIO`.
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="backslashreplace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _escape_unencodable_output()
     args = build_parser().parse_args(argv)
     _configure(args)
     bound = None
